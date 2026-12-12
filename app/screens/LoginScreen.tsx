@@ -1,9 +1,10 @@
+import { beginSignupSetup, postAuthDestination } from '../../services/signupSetupService';
 import { useNavigation } from '@react-navigation/native';
 import { StackNavigationProp } from '@react-navigation/stack';
 import * as AppleAuthentication from 'expo-apple-authentication';
 import * as Google from 'expo-auth-session/providers/google';
 import * as WebBrowser from 'expo-web-browser';
-import { GoogleAuthProvider, OAuthProvider, signInWithCredential } from 'firebase/auth';
+import { GoogleAuthProvider, OAuthProvider, signInWithCredential, getAdditionalUserInfo } from 'firebase/auth';
 import React, { useEffect, useState } from 'react';
 import { Alert, Animated, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { responsiveFontSize, responsiveHeight, responsiveWidth } from 'react-native-responsive-dimensions';
@@ -37,6 +38,7 @@ type RootStackParamList = {
   LoginScreen: undefined;
   HomeScreen: undefined;
   MainScreenTabs: undefined;
+  SignupLoadingScreen: undefined;
 };
 
 type LoginScreenNavigationProp = StackNavigationProp<RootStackParamList, 'LoginScreen'>;
@@ -77,6 +79,20 @@ const LoginScreen = () => {
     loadSavedCredentials();
   }, []);
 
+  const continueAfterLogin = async (user: any, newUser = false) => {
+    if (newUser) {
+      await beginSignupSetup(user.uid);
+      navigation.navigate('QuestionScreen');
+      return;
+    }
+    const destination = await postAuthDestination(user.uid);
+    if (destination === 'MainScreenTabs') await AsyncStorage.multiRemove([
+      'plan_generating_in_background', 'session_link_complete', 'fresh_signup_pending_refresh',
+      'post_auth_flow', 'post_auth_started_ms',
+    ]);
+    navigation.navigate(destination);
+  };
+
   const [googleRequest, googleResponse, googlePromptAsync] = Google.useIdTokenAuthRequest({
     clientId: process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID || '',
   });
@@ -92,17 +108,8 @@ const LoginScreen = () => {
           // For social logins, we enable remember me by default
           await authService.saveCredentials('', '', true);
 
-          // Clear stale flags from previous sessions (important for returning users)
-          await AsyncStorage.multiRemove([
-            'plan_generating_in_background',
-            'session_link_complete',
-            'fresh_signup_pending_refresh',
-            'post_auth_flow',
-            'post_auth_started_ms'
-          ]);
-
           Alert.alert('Success', 'Google login successful!');
-          navigation.navigate('MainScreenTabs');
+          await continueAfterLogin(result.user, !!getAdditionalUserInfo(result)?.isNewUser);
         })
         .catch((error) => {
           Alert.alert('Error', error.message || 'Google login failed');
@@ -129,17 +136,8 @@ const LoginScreen = () => {
         // Mark user as logged in
         await authService.setLoggedIn(result.user.uid);
 
-        // Clear stale flags from previous sessions (important for returning users)
-        await AsyncStorage.multiRemove([
-          'plan_generating_in_background',
-          'session_link_complete',
-          'fresh_signup_pending_refresh',
-          'post_auth_flow',
-          'post_auth_started_ms'
-        ]);
-
         Alert.alert("Success", "Login successful!");
-        navigation.navigate('MainScreenTabs');
+        await continueAfterLogin(result.user);
       } else {
         Alert.alert("Error", result.error || "Login failed");
       }
@@ -188,17 +186,8 @@ const LoginScreen = () => {
       // For social logins, we enable remember me by default
       await authService.saveCredentials('', '', true);
 
-      // Clear stale flags from previous sessions (important for returning users)
-      await AsyncStorage.multiRemove([
-        'plan_generating_in_background',
-        'session_link_complete',
-        'fresh_signup_pending_refresh',
-        'post_auth_flow',
-        'post_auth_started_ms'
-      ]);
-
       Alert.alert("Success", "Apple login successful!");
-      navigation.navigate('MainScreenTabs');
+      await continueAfterLogin(result.user, !!getAdditionalUserInfo(result)?.isNewUser);
     } catch (error: any) {
       Alert.alert("Error", error.message || "Apple login failed");
     }

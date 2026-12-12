@@ -109,6 +109,14 @@ android {
         debug {
             signingConfig signingConfigs.debug
         }
+        qa {
+            initWith release
+            applicationIdSuffix '.qa'
+            versionNameSuffix '-qa'
+            debuggable true
+            signingConfig signingConfigs.debug
+            matchingFallbacks = ['debug']
+        }
         release {
             // Caution! In production, you need to generate your own keystore file.
             // see https://reactnative.dev/docs/signed-apk-android.
@@ -129,6 +137,20 @@ android {
     }
     androidResources {
         ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:!CVS:!thumbs.db:!picasa.ini:!*~'
+    }
+}
+
+// QA embeds its JS bundle (only the standard debug variant uses Metro).
+// RevenueCat's Test Store requires a debuggable app and must never enter release.
+['qa', 'release'].each { variant ->
+    def checkTask = tasks.register("validate${variant.capitalize()}AuvraConfig", Exec) {
+        workingDir projectRoot
+        commandLine 'node', 'scripts/check-native-config.cjs', variant
+    }
+    tasks.configureEach { task ->
+        if (task.name == "pre${variant.capitalize()}Build" || task.name == "createBundle${variant.capitalize()}JsAndAssets") {
+            task.dependsOn checkTask
+        }
     }
 }
 

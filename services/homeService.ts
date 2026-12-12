@@ -49,8 +49,15 @@ const getAuthToken = async (): Promise<string | null> => {
  */
 export interface CycleInfo {
   user_name: string;
-  cycle_day: number;
-  phase: string;
+  cycle_day: number | null;
+  phase: string | null;
+  as_of_date?: string;
+  timezone?: string;
+  cycle_length_days?: number | null;
+  last_period_start?: string | null;
+  last_period_timezone?: string | null;
+  can_update_period?: boolean;
+  period_details_available?: boolean;
 }
 
 /**
@@ -141,8 +148,10 @@ export interface AssignmentsResponse {
   };
   plan_id?: number;
   primary_hormone?: string;
+  top_concern?: string | null;
   cycle_phase?: string;
   show_feedback_prompt_after_seconds?: number;
+  feedback_collected?: boolean;
   weekly_checkin?: WeeklyCheckinStatus | null;
 
   // Optional performance instrumentation (returned by backend)
@@ -431,6 +440,13 @@ class HomeService {
           // Mark this response so HomeScreen knows to start polling
           _is_202_response: true
         } as any;
+      }
+
+      if (response.status === 428) {
+        // A day rollover can require review while the completion screen is
+        // preloading Home. Home checks pending-review and presents that flow.
+        console.log('📋 Daily review required before loading today\'s assignments');
+        return null;
       }
 
       if (!response.ok) {

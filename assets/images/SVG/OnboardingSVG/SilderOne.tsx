@@ -1,3 +1,4 @@
+import type { SvgProps } from 'react-native-svg';
 import * as React from "react";
 import Svg, {
   G,
@@ -14,7 +15,7 @@ import Svg, {
   Image,
 } from "react-native-svg";
 /* SVGR has dropped some elements not supported by react-native-svg: filter */
-const SVGComponent = (props) => (
+const SVGComponent = (props: SvgProps) => (
   <Svg
     width={229}
     height={324}

@@ -1,6 +1,7 @@
+import type { SvgProps } from 'react-native-svg';
 import * as React from "react";
 import Svg, { Path, Rect, Defs, Pattern, Use, Image } from "react-native-svg";
-const CapMasterMindSvg = (props) => (
+const CapMasterMindSvg = (props: SvgProps) => (
   <Svg
     width={128}
     height={143}

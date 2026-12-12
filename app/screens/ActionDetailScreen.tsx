@@ -177,25 +177,7 @@ const ActionDetailScreen: React.FC<ActionDetailScreenProps> = ({ route }) => {
     }, [])
   );
 
-  // Auto-slide logic for Advice Slider
-  React.useEffect(() => {
-    let interval: NodeJS.Timeout;
-
-    if (isHowMode && action?.variants && action.variants.length > 1) {
-      const variantsLength = action.variants.length;
-      interval = setInterval(() => {
-        const nextIndex = (currentSlideIndex + 1) % variantsLength;
-        // Direct jump when looping back to index 0 to avoid "sliding back through" all items
-        const shouldAnimate = nextIndex !== 0;
-        sliderRef.current?.goToSlide(nextIndex, shouldAnimate);
-        setCurrentSlideIndex(nextIndex);
-      }, 3000);
-    }
-
-    return () => {
-      if (interval) clearInterval(interval);
-    };
-  }, [isHowMode, currentSlideIndex, action?.variants]);
+  // Instructions stay on the selected variant so users can read at their pace.
 
   // Disable back gesture when using AppIntroSlider
   useFocusEffect(
@@ -451,7 +433,11 @@ const ActionDetailScreen: React.FC<ActionDetailScreenProps> = ({ route }) => {
                   minimumFontScale={0.75}
                   allowFontScaling={false}
                 >
-                  Eating suggestions based on your preferences and concerns
+                  {action?.category === 'movement'
+                    ? 'Movement suggestions based on your preferences and concerns'
+                    : action?.category === 'mindfulness'
+                      ? 'Mindfulness suggestions based on your preferences and concerns'
+                      : 'Eating suggestions based on your preferences and concerns'}
                 </Text>
                 <View style={styles.conditionsTags}>
                   {[...(action?.conditions || []), ...(action?.symptoms || [])].map((condition, index) => (
@@ -528,20 +514,37 @@ const ActionDetailScreen: React.FC<ActionDetailScreenProps> = ({ route }) => {
                             const isAdjacent = Math.abs(index - activeIndex) === 1;
 
                             return (
-                              <View
+                              <TouchableOpacity
                                 key={index}
-                                style={[
-                                  styles.sliderDot,
-                                  isActive && styles.sliderDotActive,
-                                  isAdjacent && { opacity: 0.4 }
-                                ]}
-                              />
+                                accessibilityRole="button"
+                                accessibilityLabel={`Show ${action?.variants?.[index]?.title || `option ${index + 1}`} instructions`}
+                                accessibilityState={{ selected: isActive }}
+                                style={{ padding: moderateScale(10) }}
+                                onPress={() => {
+                                  sliderRef.current?.goToSlide(index, true);
+                                  setCurrentSlideIndex(index);
+                                }}
+                              >
+                                <View style={[
+                                    styles.sliderDot,
+                                    isActive && styles.sliderDotActive,
+                                    isAdjacent && { opacity: 0.4 }
+                                  ]}
+                                />
+                              </TouchableOpacity>
                             );
                           })}
                         </View>
                       )}
                     />
                   </View>
+                  {!!action.variants[currentSlideIndex]?.description && (
+                    <View style={styles.descriptionCard}>
+                      <Text style={styles.descriptionText}>
+                        {action.variants[currentSlideIndex].description}
+                      </Text>
+                    </View>
+                  )}
                 </View>
               )}
             </>
@@ -938,7 +941,11 @@ const ActionDetailScreen: React.FC<ActionDetailScreenProps> = ({ route }) => {
           </View>
         ) : (
           <PrimaryButton
-            title="Tell me best ways to consume →"
+            title={action?.category === 'movement'
+              ? 'Show me how to move →'
+              : action?.category === 'mindfulness'
+                ? 'Show me how to practice →'
+                : 'Tell me best ways to consume →'}
             onPress={() => setIsHowMode(true)}
           />
         )}

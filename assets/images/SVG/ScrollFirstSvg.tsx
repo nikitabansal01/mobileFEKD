@@ -1,6 +1,7 @@
+import type { SvgProps } from 'react-native-svg';
 import * as React from "react";
 import Svg, { Rect, Defs, Pattern, Use, Image } from "react-native-svg";
-const ScrollFirstSvg = (props) => (
+const ScrollFirstSvg = (props: SvgProps) => (
   <Svg
     width={65}
     height={65}

@@ -1,31 +1,17 @@
 import { useNavigation, CommonActions } from '@react-navigation/native';
 import { StackNavigationProp } from '@react-navigation/stack';
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { View, Text, StyleSheet, ActivityIndicator, Animated, Platform } from 'react-native';
 import { responsiveFontSize, responsiveHeight, responsiveWidth } from 'react-native-responsive-dimensions';
 import { LinearGradient } from 'expo-linear-gradient';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import AuvraCharacter from '../../components/AuvraCharacter';
+import PrimaryButton from '../../components/PrimaryButton';
+import sessionService from '../../services/sessionService';
+import { auth } from '../../config/firebase';
+import { completeSignupSetup, hasSavedSetup, continueWithSavedSetup } from '../../services/signupSetupService';
 
-/**
- * SignupLoadingScreen - REDESIGNED
- * 
- * This screen ONLY waits for session link to complete (5-10 seconds max).
- * It does NOT wait for the action plan to be generated.
- * 
- * The action plan continues generating in the background while the user
- * is taken to HomeScreen. HomeScreen handles the "plan not ready" state
- * with appropriate UI feedback.
- * 
- * Flow:
- * 1. LoginBottomSheet starts session link API call
- * 2. This screen polls for 'session_link_complete' flag (local storage only)
- * 3. Once session is linked, navigate to HomeScreen immediately
- * 4. HomeScreen shows "plan generating" state if plan isn't ready yet
- * 5. HomeScreen polls and auto-refreshes when plan becomes available
- * 
- * This eliminates the 60-120 second wait that was blocking users.
- */
+/** Wait for a real, owned setup acknowledgement; preserve the team's loading design. */
 const SignupLoadingScreen = () => {
   const navigation = useNavigation<StackNavigationProp<any>>();
   const [statusMessage, setStatusMessage] = useState('Setting up your account...');
@@ -33,7 +19,9 @@ const SignupLoadingScreen = () => {
   const fadeAnim = useRef(new Animated.Value(0)).current;
   const pulseAnim = useRef(new Animated.Value(1)).current;
   const hasNavigated = useRef(false);
-  const startedAtMsRef = useRef<number>(Date.now());
+  const mounted = useRef(true);
+  const [failed, setFailed] = useState(false);
+  const [savedSetupAvailable, setSavedSetupAvailable] = useState(false);
 
   // Fade in animation
   useEffect(() => {
@@ -63,136 +51,68 @@ const SignupLoadingScreen = () => {
     return () => pulse.stop();
   }, []);
 
-  // Wait for session link to complete, then navigate IMMEDIATELY
-  // DO NOT wait for action plan - HomeScreen will handle that state
-  useEffect(() => {
-    let isMounted = true;
-    let checkInterval: ReturnType<typeof setInterval> | null = null;
-    let progressTimer: ReturnType<typeof setInterval> | null = null;
-    let maxWaitTimeout: ReturnType<typeof setTimeout> | null = null;
+  const finish = useCallback(async (recovered = false) => {
+    if (!mounted.current || hasNavigated.current) return;
+    const flow = await AsyncStorage.getItem('post_auth_flow');
+    if (!mounted.current) return;
+    await AsyncStorage.multiRemove(['fresh_signup_pending_refresh', 'session_link_complete']);
+    if (!recovered) await AsyncStorage.setItem('plan_generating_in_background', 'true');
+    else await AsyncStorage.removeItem('plan_generating_in_background');
+    if (!mounted.current) return;
+    hasNavigated.current = true;
+    setProgress(100);
+    setStatusMessage('Welcome to Auvra! 🎉');
+    navigation.dispatch(CommonActions.reset({ index: 0, routes: [{ name: 'MainScreenTabs',
+      params: { freshSignup: !recovered && flow === 'signup', planGenerating: !recovered } }] }));
+  }, [navigation]);
 
-    const navigateToHome = async () => {
-      if (hasNavigated.current || !isMounted) return;
-      hasNavigated.current = true;
-
-      // Log timing for post-auth flow (signup/login)
-      try {
-        const postAuthFlow = await AsyncStorage.getItem('post_auth_flow');
-        const postAuthStartedMsStr = await AsyncStorage.getItem('post_auth_started_ms');
-        const linkCompletedMsStr = await AsyncStorage.getItem('session_link_completed_ms');
-        const linkDurationMsStr = await AsyncStorage.getItem('session_link_duration_ms');
-
-        const now = Date.now();
-        const screenMs = now - startedAtMsRef.current;
-        const postAuthMs = postAuthStartedMsStr ? now - parseInt(postAuthStartedMsStr, 10) : null;
-
-        console.log(
-          `⏱️ [SignupLoadingScreen] flow=${postAuthFlow ?? 'unknown'} screen_wait=${screenMs}ms ` +
-          `post_auth_to_now=${postAuthMs ?? 'n/a'}ms session_link_completed_ms=${linkCompletedMsStr ?? 'n/a'} ` +
-          `session_link_duration_ms=${linkDurationMsStr ?? 'n/a'}`
-        );
-      } catch (e) {
-        // ignore
-      }
-
-      // Clear all timers
-      if (checkInterval) clearInterval(checkInterval);
-      if (progressTimer) clearInterval(progressTimer);
-      if (maxWaitTimeout) clearTimeout(maxWaitTimeout);
-
-      // Show success message
-      setProgress(100);
-      setStatusMessage('Welcome to Auvra! 🎉');
-
-      // Clear flags
-      // NOTE: Keep post-auth timestamps for HomeScreen to log end-to-end once plan is fetched.
-      await AsyncStorage.multiRemove(['fresh_signup_pending_refresh', 'session_link_complete']);
-      
-      // Set flag to indicate this is a fresh signup - HomeScreen will show generating UI
-      await AsyncStorage.setItem('plan_generating_in_background', 'true');
-
-      // Small delay to show success message
-      setTimeout(() => {
-        if (isMounted) {
-          // Determine if this flow was a *signup* (new user) vs login
-          // HomeScreen will use this for more specific perf logs.
-          AsyncStorage.getItem('post_auth_flow').then((flow) => {
-            const freshSignup = flow === 'signup';
-            navigation.dispatch(
-              CommonActions.reset({
-                index: 0,
-                routes: [{ name: 'MainScreenTabs', params: { freshSignup, planGenerating: true } }],
-              })
-            );
-          });
-
-        }
-      }, 500);
-    };
-
-    // NEW: Only check for session link completion - DO NOT wait for plan
-    // The plan takes 60-90 seconds to generate. We don't want to block the user.
-    // HomeScreen will handle showing appropriate UI for "plan generating" state.
-    const checkSessionLinkComplete = async () => {
-      if (hasNavigated.current) return;
-
-      const isLinkComplete = await AsyncStorage.getItem('session_link_complete');
-      const waitedMs = Date.now() - startedAtMsRef.current;
-      
-      if (isLinkComplete === 'true') {
-        // Session link is done! Navigate immediately.
-        // Don't wait for plan - HomeScreen will handle that state.
-        console.log(`✅ [SignupLoadingScreen] Session linked after ${waitedMs}ms - navigating to HomeScreen`);
-        console.log(`📋 Plan is still generating in background - HomeScreen will show generating UI`);
-        navigateToHome();
+  const runSetup = useCallback(async () => {
+    const user = auth.currentUser;
+    setFailed(false); setSavedSetupAvailable(false); setProgress(25);
+    setStatusMessage('Linking your health setup...');
+    try {
+      if (!user) throw new Error('Sign in again to continue your setup.');
+      const result = await completeSignupSetup(user);
+      if (!mounted.current) return;
+      if (result.status === 'linked' || result.status === 'recovered') {
+        await finish(result.status === 'recovered');
         return;
       }
-
-      // Still waiting for session link
-      console.log(`⏳ [SignupLoadingScreen] Waiting for session link... (${waitedMs}ms)`);
-    };
-
-    // Progress animation - faster since we're not waiting for plan anymore
-    let progressValue = 0;
-    const messages = [
-      { threshold: 30, message: 'Linking your account...' },
-      { threshold: 60, message: 'Setting up your profile...' },
-      { threshold: 90, message: 'Almost there...' },
-    ];
-
-    progressTimer = setInterval(() => {
-      if (hasNavigated.current || !isMounted) return;
-
-      // Faster progress since session link takes ~5-10s, not 60-120s
-      progressValue = Math.min(progressValue + 8, 95);
-      setProgress(progressValue);
-
-      const currentMessage = messages.find(m => progressValue <= m.threshold);
-      if (currentMessage) {
-        setStatusMessage(currentMessage.message);
+      setFailed(true);
+      setStatusMessage(result.reason === 'missing' || result.reason === 'expired'
+        ? 'Your survey needs to be reconnected.' : 'Your setup could not be confirmed.');
+      const available = await hasSavedSetup(user).catch(() => false);
+      if (mounted.current) setSavedSetupAvailable(available);
+    } catch (error) {
+      if (mounted.current) {
+        setFailed(true);
+        setStatusMessage(user ? 'Your setup could not be confirmed. Please try again.' : 'Sign in again to continue your setup.');
       }
-    }, 150);
+    }
+  }, [finish]);
 
-    // Poll every 500ms for session link (much faster than before)
-    checkInterval = setInterval(checkSessionLinkComplete, 500);
+  useEffect(() => {
+    mounted.current = true;
+    void runSetup();
+    return () => { mounted.current = false; };
+  }, [runSetup]);
 
-    // Max wait of 15 seconds for session link (was 120s)
-    // If session link takes longer than this, something is wrong
-    maxWaitTimeout = setTimeout(() => {
-      console.log('⚠️ [SignupLoadingScreen] Max wait (15s) for session link - navigating anyway');
-      navigateToHome();
-    }, 15000);
+  const useSavedSetup = async () => {
+    const user = auth.currentUser;
+    if (!user) { navigation.navigate('LoginScreen'); return; }
+    setFailed(false); setStatusMessage('Checking your saved health setup...');
+    try {
+      await continueWithSavedSetup(user);
+      await finish(true);
+    } catch {
+      if (mounted.current) { setFailed(true); setStatusMessage('Your saved setup could not be confirmed. Please try again.'); }
+    }
+  };
 
-    // Initial check
-    checkSessionLinkComplete();
-
-    return () => {
-      isMounted = false;
-      if (checkInterval) clearInterval(checkInterval);
-      if (progressTimer) clearInterval(progressTimer);
-      if (maxWaitTimeout) clearTimeout(maxWaitTimeout);
-    };
-  }, [navigation]);
+  const restartSetup = async () => {
+    await sessionService.clearSession();
+    if (mounted.current) navigation.dispatch(CommonActions.reset({ index: 0, routes: [{ name: 'QuestionScreen' }] }));
+  };
 
   return (
     <LinearGradient
@@ -222,11 +142,18 @@ const SignupLoadingScreen = () => {
         </View>
 
         {/* Loading Indicator */}
-        <ActivityIndicator size="large" color="#C17EC9" style={styles.loader} />
+        {!failed ? <ActivityIndicator size="large" color="#C17EC9" style={styles.loader} /> : <>
+          <PrimaryButton title={auth.currentUser ? 'Try again' : 'Sign in'}
+            onPress={() => auth.currentUser ? void runSetup() : navigation.navigate('LoginScreen')}
+            style={{ width: responsiveWidth(70), marginBottom: responsiveHeight(1.5) }} />
+          <PrimaryButton title={savedSetupAvailable ? 'Continue with saved profile' : 'Restart health setup'}
+            onPress={() => void (savedSetupAvailable ? useSavedSetup() : restartSetup())}
+            style={{ width: responsiveWidth(70) }} />
+        </>}
 
         {/* Sub-message */}
         <Text style={styles.subText}>
-          We're crafting a personalized hormone balance plan just for you
+          {failed ? savedSetupAvailable ? 'Your account already has saved health answers. You can continue with that profile or retry linking this survey.' : 'Your account is safe. Retry to keep this survey, or restart your health questions on the same account.' : "We're connecting your health answers to your account."}
         </Text>
       </Animated.View>
     </LinearGradient>

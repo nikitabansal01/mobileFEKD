@@ -1,6 +1,7 @@
+import type { SvgProps } from 'react-native-svg';
 import * as React from "react";
 import Svg, { Path } from "react-native-svg";
-const RightHandMasterMindSvg = (props) => (
+const RightHandMasterMindSvg = (props: SvgProps) => (
   <Svg
     width={136}
     height={123}

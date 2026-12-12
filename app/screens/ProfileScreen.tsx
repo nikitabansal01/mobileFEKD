@@ -3,8 +3,11 @@ import MaskedView from '@react-native-masked-view/masked-view';
 import { useNavigation, CommonActions, useFocusEffect } from '@react-navigation/native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { getAuth } from 'firebase/auth';
-import { useState, useCallback } from 'react';
-import { rewardService, RewardsStatusResponse } from '../../services/rewardService';
+import { useState, useCallback, useRef } from 'react';
+import { loadProfileDashboard, ProfileDashboard } from '../../services/profileDashboardService';
+import { getRoutineReminderStatus, setRoutineReminder, RoutineReminder } from '../../services/routineReminderService';
+import ProfileEditModal from '../../components/ProfileEditModal';
+import { billingLegalLinks } from '../../services/billingService';
 // StreakAtRiskBanner removed - streak alerts handled via popup in HomeScreen
 import {
   Alert,
@@ -12,6 +15,9 @@ import {
   Image,
   Platform,
   ScrollView,
+  RefreshControl,
+  Linking,
+  Share,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -47,124 +53,69 @@ interface ProfileProps {
 export default function Profile({ navigation: propNavigation }: ProfileProps) {
   const hookNavigation = useNavigation();
   const navigation = propNavigation || hookNavigation;
-  const [notificationsEnabled, setNotificationsEnabled] = useState(true);
-  const [locationInsightsEnabled, setLocationInsightsEnabled] = useState(true);
-  const [badges, setBadges] = useState<Array<{ id: string; title: string; icon: string; claimed_at: string | null }>>([]);
-  const [rewardsData, setRewardsData] = useState<RewardsStatusResponse | null>(null);
+  const [profile, setProfile] = useState<ProfileDashboard | null>(null);
+  const [reload, setReload] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [editing, setEditing] = useState<'name' | 'health' | null>(null);
+  const [reminder, setReminder] = useState<RoutineReminder>({ enabled: false, hour: 20, minute: 0 });
+  const [reminderBusy, setReminderBusy] = useState(false);
+  const account = useRef<string | null>(null);
+  const notificationsEnabled = reminder.enabled;
+  const locationInsightsEnabled = false;
+  const userData = { displayName: profile?.name || '', email: profile?.email || getAuth().currentUser?.email || '',
+    concerns: profile?.health?.concerns || [], diagnosis: profile?.health?.diagnosis || [] };
+  const badges = (profile?.badges || []).filter(badge => badge.id === 'first_improvement');
+  const density = profile?.personalization?.profile_density;
 
-  // User profile data (fetched from Firebase + backend)
-  const [userData, setUserData] = useState<{
-    displayName: string;
-    email: string;
-    concerns: string[];
-    diagnosis: string[];
-  }>({
-    displayName: '',
-    email: '',
-    concerns: [],
-    diagnosis: [],
-  });
-
-  // Fetch badges and user data on mount
-  useFocusEffect(
-    useCallback(() => {
-      const fetchData = async () => {
-        try {
-          // Fetch badges and rewards status
-          const [claimed, rewards] = await Promise.all([
-            rewardService.getClaimedRewards(),
-            rewardService.getRewardsStatus().catch(() => null),
-          ]);
-          setRewardsData(rewards);
-          const badgeRewards = claimed.filter((r: any) =>
-            r.id === 'first_improvement'
-          );
-          setBadges(badgeRewards);
-
-          // Fetch Firebase user data
-          const auth = getAuth();
-          const user = auth.currentUser;
-          if (user) {
-            setUserData(prev => ({
-              ...prev,
-              email: user.email || '',
-            }));
-          }
-
-          const token = await user?.getIdToken();
-          if (token) {
-            // Fetch user name from cycle phase endpoint (reliable source)
-            try {
-              const cycleResponse = await fetch(`${process.env.EXPO_PUBLIC_API_URL || 'http://localhost:8000'}/api/v1/cycle/phase`, {
-                headers: { Authorization: `Bearer ${token}` },
-              });
-              if (cycleResponse.ok) {
-                const data = await cycleResponse.json();
-                if (data?.cycle_info?.user_name) {
-                  setUserData(prev => ({
-                    ...prev,
-                    displayName: data.cycle_info.user_name,
-                  }));
-                }
-              }
-            } catch (cycleError) {
-              console.log('Could not fetch cycle phase:', cycleError);
-            }
-
-            // Fetch concerns and diagnosis from profile endpoint
-            try {
-              const profileResponse = await fetch(`${process.env.EXPO_PUBLIC_API_URL || 'http://localhost:8000'}/api/v1/users/profile/me`, {
-                headers: { Authorization: `Bearer ${token}` },
-              });
-              if (profileResponse.ok) {
-                const profileData = await profileResponse.json();
-                setUserData(prev => ({
-                  ...prev,
-                  concerns: profileData.concerns || [],
-                  diagnosis: profileData.diagnosis || [],
-                }));
-              }
-            } catch (profileError) {
-              console.log('Could not fetch profile:', profileError);
-            }
-          }
-        } catch (error) {
-          console.log('Could not fetch data:', error);
-        }
-      };
-      fetchData();
-    }, [])
-  );
-
-  const navigateToIndex = () => {
-    navigation.goBack();
-  };
-
-
-  const toggleNotifications = () => {
-    setNotificationsEnabled(!notificationsEnabled);
-  };
-
-  const toggleLocationInsights = () => {
-    setLocationInsightsEnabled(!locationInsightsEnabled);
-  };
-
-  const handlePersonalization = () => {
-    // Navigate to paywall screen
-    navigation.navigate('PaywallScreen');
-  };
-
-  const handleHealthConcerns = () => {
-    // Navigate to health concerns page
-    console.log('Navigate to health concerns');
-  };
-
-  const handleMenuAction = (action: string) => {
-    console.log(`Menu action: ${action}`);
-    // Handle different menu actions
-    if (action === 'Get Auvra Pro') {
-      navigation.navigate('PaywallScreen');
+  useFocusEffect(useCallback(() => {
+    const controller = new AbortController();
+    const uid = getAuth().currentUser?.uid || null;
+    if (account.current !== uid) {
+      account.current = uid; setProfile(null); setEditing(null);
+      setReminder({ enabled: false, hour: 20, minute: 0 });
     }
+    setLoading(true);
+    void loadProfileDashboard(controller.signal).then(data => {
+      if (!controller.signal.aborted) setProfile(data);
+    }).catch(() => {
+      if (!controller.signal.aborted) Alert.alert('Your profile', 'Your profile could not be loaded. Pull down to try again.');
+    }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    if (uid) void getRoutineReminderStatus(uid).then(value => {
+      if (!controller.signal.aborted && getAuth().currentUser?.uid === uid) setReminder(value);
+    }).catch(() => undefined);
+    return () => { controller.abort(); setEditing(null); };
+  }, [reload]));
+
+  const toggleNotifications = async () => {
+    const uid = getAuth().currentUser?.uid;
+    if (!uid || reminderBusy) return;
+    setReminderBusy(true);
+    try { const saved = await setRoutineReminder(uid, { ...reminder, enabled: !reminder.enabled });
+      if (getAuth().currentUser?.uid === uid) setReminder(saved);
+    } catch (error) {
+      Alert.alert('Notifications', error instanceof Error ? error.message : 'Your reminder could not be saved.', [
+        { text: 'Close', style: 'cancel' }, { text: 'Phone settings', onPress: () => { void Linking.openSettings(); } },
+      ]);
+    } finally { setReminderBusy(false); }
+  };
+  const toggleLocationInsights = () => Alert.alert('Location based insights', 'Location-based insights are not available in this version. Auvra does not track your location.');
+  const handlePersonalization = () => navigation.navigate('personalize');
+  const openEditor = (mode: 'name' | 'health') => {
+    if (!profile?.health) { setReload(value => value + 1); return; }
+    if (!profile.health.can_update_profile) {
+      Alert.alert('Your profile', 'Profile editing is not available on the connected service yet.'); return;
+    }
+    setEditing(mode);
+  };
+  const handleHealthConcerns = () => openEditor('health');
+  const handleMenuAction = (action: string) => {
+    if (action === 'Get Auvra Pro') navigation.navigate('PaywallScreen');
+    else if (action === 'Integration with Cycle app') Alert.alert(action, 'Connecting another cycle app is not available in this version. Auvra uses the period information you provided during setup.');
+    else if (action === 'Invite your friend') void Share.share({ message: 'Meet Auvra: personalized food, movement and mindfulness for your routine. https://www.hormoneinsight.ai/' }).catch(() => Alert.alert('Unable to share', 'Please try again.'));
+    else if (action === 'Privacy policy' && billingLegalLinks.privacy) void Linking.openURL(billingLegalLinks.privacy).catch(() => Alert.alert(action, 'This page could not be opened. Please try again.'));
+    else if (action === 'Privacy policy') Alert.alert(action, 'The company’s policy link is not configured in this build. For the current policy, contact hello@hormoneinsight.ai.');
+    else if (action === 'Contact us') Alert.alert(action, 'hello@hormoneinsight.ai');
+    else if (action === 'Help & Support') Alert.alert(action, 'Use Personalize for your saved preferences. Ask Auvra to adjust your current routine. Insights shows saved check-ins; days without a rating stay empty. For help: hello@hormoneinsight.ai.');
   };
 
   const handleLogout = () => {
@@ -205,6 +156,7 @@ export default function Profile({ navigation: propNavigation }: ProfileProps) {
         style={styles.scrollView}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
+        refreshControl={<RefreshControl refreshing={loading} onRefresh={() => setReload(value => value + 1)} tintColor={COLORS.warmPurple} />}
       >
         {/* Header Background with Clip Path */}
         <View style={styles.headerBackgroundContainer}>
@@ -247,7 +199,7 @@ export default function Profile({ navigation: propNavigation }: ProfileProps) {
                 style={styles.avatar}
                 resizeMode="cover"
               />
-              <TouchableOpacity style={styles.editButton}>
+              <TouchableOpacity style={styles.editButton} onPress={() => openEditor('name')} accessibilityRole="button" accessibilityLabel="Edit profile name">
                 <View style={styles.editIconContainer}>
                   <Image source={require('../../assets/icons/IconEdit.png')} style={styles.editIcon} />
                 </View>
@@ -297,7 +249,7 @@ export default function Profile({ navigation: propNavigation }: ProfileProps) {
                       strokeWidth={scale(5)}
                       fill="none"
                       strokeDasharray={scale(94.25)} // 2 * π * r
-                      strokeDashoffset={scale(47.125)} // 50% of circumference
+                      strokeDashoffset={scale(94.25 * (1 - (density ?? 0) / 100))}
                       strokeLinecap="round"
                       rotation="-90"
                       originX={scale(25)}
@@ -305,7 +257,7 @@ export default function Profile({ navigation: propNavigation }: ProfileProps) {
                     />
                   </Svg>
                   <View style={styles.progressTextContainer}>
-                    <Text style={styles.progressText}>50%</Text>
+                    <Text style={styles.progressText}>{density == null ? '—' : `${Math.round(density)}%`}</Text>
                   </View>
                 </View>
               </View>
@@ -326,7 +278,7 @@ export default function Profile({ navigation: propNavigation }: ProfileProps) {
                     style={styles.personalizationTitleGradient}
                   />
                 </MaskedView>
-                <Text style={styles.personalizationSubtitle}>Upload Blood report for high accuracy</Text>
+                <Text style={styles.personalizationSubtitle}>Personalize your food, movement and mindfulness</Text>
               </View>
 
               {/* Arrow */}
@@ -364,10 +316,10 @@ export default function Profile({ navigation: propNavigation }: ProfileProps) {
                 <Text style={styles.healthTitle}>Change top concerns/diagnosis</Text>
                 <View style={styles.healthDetails}>
                   <Text style={styles.healthDetail}>
-                    Concerns: {userData.concerns.length > 0 ? userData.concerns.slice(0, 3).join(', ') : 'None set'}
+                    Concerns: {profile?.health ? (userData.concerns.length > 0 ? userData.concerns.slice(0, 3).join(', ') : 'None set') : (loading ? 'Loading…' : 'Unavailable. Pull down to retry.')}
                   </Text>
                   <Text style={styles.healthDetail}>
-                    Diagnosis: {userData.diagnosis.length > 0 ? userData.diagnosis.join(', ') : 'None set'}
+                    Diagnosis: {profile?.health ? (userData.diagnosis.length > 0 ? userData.diagnosis.join(', ') : 'None set') : (loading ? 'Loading…' : 'Unavailable. Pull down to retry.')}
                   </Text>
                 </View>
               </View>
@@ -414,7 +366,9 @@ export default function Profile({ navigation: propNavigation }: ProfileProps) {
               <Text style={styles.menuText}>Notifications</Text>
               <TouchableOpacity
                 style={styles.toggleContainer}
-                onPress={toggleNotifications}
+                onPress={() => { void toggleNotifications(); }}
+                disabled={reminderBusy}
+                accessibilityRole="switch" accessibilityLabel="Notifications" accessibilityState={{ checked: notificationsEnabled, disabled: reminderBusy }}
               >
                 {notificationsEnabled ? (
                   <LinearGradient
@@ -443,6 +397,7 @@ export default function Profile({ navigation: propNavigation }: ProfileProps) {
               <TouchableOpacity
                 style={styles.toggleContainer}
                 onPress={toggleLocationInsights}
+                accessibilityRole="switch" accessibilityLabel="Location based insights" accessibilityState={{ checked: false }}
               >
                 {locationInsightsEnabled ? (
                   <LinearGradient
@@ -505,7 +460,8 @@ export default function Profile({ navigation: propNavigation }: ProfileProps) {
           </View>
         </View>
       </ScrollView>
-
+      {editing && profile?.health && <ProfileEditModal mode={editing} profile={profile} onClose={() => setEditing(null)}
+        onSaved={saved => { setProfile(saved); setEditing(null); setReload(value => value + 1); }} />}
     </View>
   );
 }
@@ -591,7 +547,6 @@ const styles = StyleSheet.create({
   },
   userName: {
     fontSize: moderateScale(22, 1.5),
-    fontFamily: 'Inter600',
     fontFamily: 'serif',
     color: COLORS.black,
     marginBottom: verticalScale(3),
@@ -640,7 +595,6 @@ const styles = StyleSheet.create({
   },
   progressText: {
     fontSize: moderateScale(8, 1.5),
-    fontFamily: 'Inter500',
     color: '#A65D50',
     fontFamily: FONT_FAMILIES['Inter-Medium'],
   },
@@ -653,7 +607,6 @@ const styles = StyleSheet.create({
   },
   personalizationTitle: {
     fontSize: moderateScale(14, 1.5),
-    fontFamily: 'Inter500',
     fontFamily: FONT_FAMILIES['Inter-Medium'],
     color: 'black',
   },
@@ -706,7 +659,6 @@ const styles = StyleSheet.create({
   },
   healthTitle: {
     fontSize: moderateScale(14, 1.5),
-    fontFamily: 'Inter500',
     fontFamily: FONT_FAMILIES['Inter-Medium'],
     color: COLORS.black,
     marginBottom: verticalScale(8),

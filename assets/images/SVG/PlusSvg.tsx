@@ -1,6 +1,7 @@
+import type { SvgProps } from 'react-native-svg';
 import * as React from "react";
 import Svg, { G, Path, Defs, ClipPath, Rect } from "react-native-svg";
-const PlusIconSvg = (props) => (
+const PlusIconSvg = (props: SvgProps) => (
   <Svg
     xmlns="http://www.w3.org/2000/svg"
     width={20}

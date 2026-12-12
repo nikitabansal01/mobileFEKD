@@ -654,13 +654,6 @@ const styles = StyleSheet.create({
     position: 'relative',
     paddingRight: scale(8),
   },
-  titleSubtitleContainer: {
-    // Use padding (not a smaller maxWidth) so titles can wrap naturally while
-    // still leaving breathing room for the buddy art.
-    paddingRight: scale(96),
-    marginBottom: responsiveHeight(0.35),
-    zIndex: 2,
-  },
   textSection: {
     paddingRight: scale(96),
     zIndex: 2,
@@ -710,7 +703,6 @@ const styles = StyleSheet.create({
     zIndex: 10, // Display above image (zIndex: 1) with high zIndex
   },
   priorityText: {
-    fontFamily: 'Inter500',
     fontSize: responsiveFontSize(1.42), //10px
     color: '#6f6f6f',
     textAlign: 'center',

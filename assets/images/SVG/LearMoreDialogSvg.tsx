@@ -1,6 +1,7 @@
+import type { SvgProps } from 'react-native-svg';
 import * as React from "react";
 import Svg, { Path, Mask } from "react-native-svg";
-const LearMoreDialogSvg = (props) => (
+const LearMoreDialogSvg = (props: SvgProps) => (
   <Svg
     width={290}
     height={113}

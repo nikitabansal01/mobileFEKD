@@ -1,6 +1,7 @@
+import type { SvgProps } from 'react-native-svg';
 import * as React from "react";
 import Svg, { Rect, Path, Defs, Pattern, Use, Image } from "react-native-svg";
-const BellyImageSvg = (props) => (
+const BellyImageSvg = (props: SvgProps) => (
   <Svg
     width={213}
     height={213}

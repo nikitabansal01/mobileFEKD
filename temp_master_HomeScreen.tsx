@@ -26,7 +26,7 @@ import {
 import { responsiveFontSize, responsiveHeight, responsiveWidth } from 'react-native-responsive-dimensions';
 import { moderateScale, scale, verticalScale } from 'react-native-size-matters';
 import Svg, { Circle, Defs, Line, Polygon, Stop, LinearGradient as SvgLinearGradient, RadialGradient as SvgRadialGradient } from 'react-native-svg';
-import TypeActionPlan from '../../components/TypeActionPlan';
+import TypeActionPlan from './components/TypeActionPlan';
 
 type RootStackParamList = {
   ChatbotScreen: {

@@ -1,3 +1,4 @@
+import { isCheckinCompletedOnPlanDate } from '../utils/checkinDate';
 // TypeActionPlan.tsx
 import Images from '@/assets/images';
 import { useNavigation } from '@react-navigation/native';
@@ -41,6 +42,8 @@ interface WeeklyCheckinStatus {
 type Props = {
   /** Date label for the top section (e.g., "August 25, 2025") */
   dateLabel?: string;
+  planDate?: string;
+  planTimezone?: string;
   /** Time-based action assignments */
   assignments?: AssignmentsMap;
   /** Weekly check-in status from API */
@@ -98,6 +101,8 @@ const TIME_EMOJI_MAP: Record<string, string> = {
 export default function TypeActionPlan({
   dateLabel = formatToday(new Date()),
   assignments = {},
+  planDate,
+  planTimezone,
   weeklyCheckinStatus = null,
   topConcern = 'your symptoms',
 }: Props) {
@@ -147,20 +152,9 @@ export default function TypeActionPlan({
     let weeklyCheckInItem: (Assignment & { timeSlot: string }) | undefined = undefined;
 
     // Check if weekly check-in was completed today (relative to the plan date)
-    const isCompletedToday = (): boolean => {
-      if (!weeklyCheckinStatus?.last_completed) return false;
-
-      // Use the plan date from backend as the reference point for "today"
-      const planDate = assignments?.date || new Date().toISOString().split('T')[0];
-
-      try {
-        const completedDate = new Date(weeklyCheckinStatus.last_completed);
-        const completedDateStr = `${completedDate.getFullYear()}-${String(completedDate.getMonth() + 1).padStart(2, '0')}-${String(completedDate.getDate()).padStart(2, '0')}`;
-        return completedDateStr === planDate;
-      } catch (e) {
-        return weeklyCheckinStatus.last_completed.startsWith(planDate);
-      }
-    };
+    const isCompletedToday = (): boolean => isCheckinCompletedOnPlanDate(
+      weeklyCheckinStatus?.last_completed, planDate, planTimezone,
+    );
 
     const completedToday = isCompletedToday();
 
@@ -276,7 +270,7 @@ export default function TypeActionPlan({
     });
 
     return { categorized, weeklyCheckInItem };
-  }, [assignments, weeklyCheckinStatus, topConcern]);
+  }, [assignments, planDate, planTimezone, weeklyCheckinStatus, topConcern]);
 
   // Helper functions
   const getActionAmount = (assignment: Assignment): string => {
@@ -767,8 +761,8 @@ export default function TypeActionPlan({
         {(() => {
           // Calculate date (tomorrow relative to plan date)
           let tomorrow: Date;
-          if (assignments?.date) {
-            const parts = assignments.date.split('-');
+          if (planDate) {
+            const parts = planDate.split('-');
             tomorrow = new Date(parseInt(parts[0]), parseInt(parts[1]) - 1, parseInt(parts[2]));
             tomorrow.setDate(tomorrow.getDate() + 1);
           } else {
@@ -792,7 +786,7 @@ export default function TypeActionPlan({
         {renderBottomLine()}
 
         {/* Tomorrow action plan preview */}
-        <View style={styles.tomorrowPreview}>
+        <View style={styles.tomorrowPreview} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
           {/* Tomorrow blur overlay - matching time view */}
           <BlurView
             intensity={Platform.OS === 'android' ? 6 : 15}

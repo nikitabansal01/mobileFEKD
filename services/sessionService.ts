@@ -103,7 +103,8 @@ class SessionService {
       await AsyncStorage.setItem('session_id', sessionId);
       this.sessionId = sessionId;
     } catch (error) {
-      console.error('Failed to save session ID:', error);
+      console.error('Failed to save session ID.');
+      throw error;
     }
   }
 
@@ -184,10 +185,18 @@ class SessionService {
         return false;
       }
 
-      const sessionId = await this.getSessionId();
+      let sessionId = await this.getSessionId();
       if (!sessionId) {
         console.error('No session ID available.');
         return false;
+      }
+
+      // Each completed questionnaire submission is a separate guest attempt.
+      // Reusing an already-submitted session can reuse an older generated plan.
+      if (await AsyncStorage.getItem(`session_answers_saved_${sessionId}`) === 'true') {
+        const fresh = await this.createSession();
+        if (!fresh) return false;
+        sessionId = fresh.session_id;
       }
 
       console.log('Starting answer save:', {
@@ -298,9 +307,8 @@ class SessionService {
       console.log('Response headers:', Object.fromEntries(response.headers.entries()));
 
       // Handle 404 - session was deleted on backend (e.g., during auto-transfer)
-      if (response.status === 404) {
+      if ([404, 409].includes(response.status)) {
         console.warn('⚠️ Session not found on backend (404) - creating new session and retrying...');
-        await this.clearSession();
         const newSession = await this.createSession();
         if (newSession) {
           // Retry the save with the new session
@@ -322,6 +330,7 @@ class SessionService {
             console.error('❌ Retry save also failed:', retryError);
             throw new Error(`Retry save failed: ${retryResponse.status}`);
           }
+          await AsyncStorage.setItem(`session_answers_saved_${newSession.session_id}`, 'true');
           console.log('✅ Retry save successful with new session');
           return true;
         }
@@ -335,6 +344,7 @@ class SessionService {
       }
 
       const result = await response.json();
+      await AsyncStorage.setItem(`session_answers_saved_${sessionId}`, 'true');
       console.log('Answer save successful:', result);
       return true;
     } catch (error) {
@@ -350,95 +360,9 @@ class SessionService {
    * @returns Promise resolving to success status
    */
   async linkSessionToUser(firebaseUser: any): Promise<boolean> {
-    try {
-      const linkStartMs = Date.now();
-      // Set "in progress" flag to prevent premature API calls
-      // BottomNavigationBar checks this before fetching streak data
-      await AsyncStorage.setItem('session_link_complete', 'pending');
-
-      const sessionId = await this.getSessionId();
-      if (!sessionId) {
-        console.error('No session ID available.');
-        // Still set flag so SignupLoadingScreen can proceed
-        await AsyncStorage.setItem('session_link_complete', 'true');
-        return false;
-      }
-
-      // Get name from local storage
-      const userName = await AsyncStorage.getItem('userName');
-
-      // Get lifestyle focus from local storage (set in ResearchingScreen)
-      const lifestyleFocusStr = await AsyncStorage.getItem('lifestyle_focus');
-      const lifestyleFocus = lifestyleFocusStr ? JSON.parse(lifestyleFocusStr) : null;
-
-      // Auto-detect user timezone
-      const userTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-
-      const userProfile = {
-        name: userName || '',
-        email: firebaseUser.email || ''
-      };
-
-      console.log('Attempting session link:', {
-        sessionId,
-        userProfile,
-        timezone: userTimezone,
-        lifestyleFocus
-      });
-
-      const response = await fetch(`${API_BASE_URL}/api/v1/questions/sessions/${sessionId}/link`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${await firebaseUser.getIdToken()}`
-        },
-        body: JSON.stringify({
-          user_profile: userProfile,
-          current_timezone: userTimezone,  // Required!
-          lifestyle_focus: lifestyleFocus  // Eat/Move/Pause preference
-        }),
-      });
-
-      if (!response.ok) {
-        // Handle 404 - session was deleted on backend
-        if (response.status === 404) {
-          console.warn('⚠️ Session not found during link - clearing stale session');
-          await this.clearSession();
-        }
-        throw new Error(`Session link failed: ${response.status}`);
-      }
-
-      const result = await response.json();
-      console.log('Session link successful:', result);
-
-      // Clean up local storage after successful link
-      await AsyncStorage.removeItem('userName');
-      await AsyncStorage.removeItem('lifestyle_focus');
-      console.log('Name and lifestyle focus removed from local storage');
-
-      // Signal that session link is complete - SignupLoadingScreen checks this
-      await AsyncStorage.setItem('session_link_complete', 'true');
-      try {
-        await AsyncStorage.setItem('session_link_completed_ms', Date.now().toString());
-        await AsyncStorage.setItem('session_link_duration_ms', (Date.now() - linkStartMs).toString());
-      } catch (e) {
-        // ignore
-      }
-      console.log('✅ Session link complete flag set');
-
-      return true;
-    } catch (error) {
-      console.error('Session link error:', error);
-      // Still set flag so SignupLoadingScreen can proceed (with empty data initially)
-      await AsyncStorage.setItem('session_link_complete', 'true');
-      try {
-        await AsyncStorage.setItem('session_link_completed_ms', Date.now().toString());
-        await AsyncStorage.setItem('session_link_duration_ms', 'error');
-      } catch (e) {
-        // ignore
-      }
-      return false;
-    }
+    const { completeSignupSetup } = await import('./signupSetupService');
+    const result = await completeSignupSetup(firebaseUser);
+    return result.status === 'linked' || result.status === 'recovered';
   }
 
   /**
@@ -451,6 +375,7 @@ class SessionService {
       if (sessionId) {
         // Clear the validation flag for this session
         await AsyncStorage.removeItem(`session_validated_${sessionId}`);
+        await AsyncStorage.removeItem(`session_answers_saved_${sessionId}`);
       }
       
       // Clear session ID
@@ -691,8 +616,7 @@ class SessionService {
 
         // Handle 404 - session was deleted on backend
         if (response.status === 404) {
-          console.warn('⚠️ Session not found during status check - clearing stale session');
-          await this.clearSession();
+          console.warn('Session status unavailable; preserving setup for recovery.');
           return null;
         }
 
@@ -700,6 +624,7 @@ class SessionService {
       }
 
       const result = await response.json();
+      if (await this.getSessionId() !== sessionId) return null;
       console.log('📊 Recommendation status response:', result);
 
       // Normalize response structure

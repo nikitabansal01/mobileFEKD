@@ -1,3 +1,4 @@
+import { beginSignupSetup } from '../../services/signupSetupService';
 import Images from "@/assets/images";
 import FixedBottomContainer from "@/components/FixedBottomContainer";
 import LoginBottomSheet from "@/components/LoginBottomSheet";
@@ -147,9 +148,11 @@ const ResearchingScreen = () => {
           return; // Let SignupLoadingScreen handle navigation
         }
 
-        console.log('✅ [ResearchingScreen] User logged in, navigating to MainScreenTabs');
-        // If user is already logged in (returning user), navigate directly to home
-        navigation.navigate('MainScreenTabs');
+        // An authenticated user can be restarting incomplete health setup.
+        // Attach the new survey to this same account instead of skipping it.
+        await beginSignupSetup(user.uid);
+        void sessionService.linkSessionToUser(user).catch(() => {});
+        navigation.navigate('SignupLoadingScreen');
       } else {
         setIsUserLoggedIn(false);
       }

@@ -1,3 +1,4 @@
+import { rewardProgressGradient } from '../../../utils/rewardProgress';
 import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Platform, Alert } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -31,26 +32,7 @@ interface RewardsListProps {
 
 // Progress Gradient Component
 function ProgressGradient({ progress }: { progress: number }) {
-    const fullColors = ['#A29AEA', '#C17EC9', '#D482B9', '#E98BAC', '#FDC6D1'];
-    const fullLocations = [0, 0.3, 0.6, 0.8, 1];
-
-    const progressDecimal = progress / 100;
-    const visibleColors: string[] = [];
-    const visibleLocations: number[] = [];
-
-    for (let i = 0; i < fullColors.length; i++) {
-        if (fullLocations[i] <= progressDecimal) {
-            visibleColors.push(fullColors[i]);
-            visibleLocations.push(fullLocations[i] / progressDecimal);
-        }
-    }
-
-    if (visibleColors.length < 2) {
-        visibleColors.push(fullColors[1]);
-        visibleLocations.push(1);
-    }
-
-    const validLocations = visibleLocations.map(loc => Math.min(Math.max(loc, 0), 1));
+    const { percent, colors: visibleColors, locations: validLocations } = rewardProgressGradient(progress);
     const isAndroid = Platform.OS === 'android';
 
     return (
@@ -62,7 +44,7 @@ function ProgressGradient({ progress }: { progress: number }) {
             style={[
                 styles.progressFill,
                 {
-                    width: `${progress}%`,
+                    width: `${percent}%`,
                     ...(isAndroid && { renderToHardwareTextureAndroid: true })
                 }
             ]}

@@ -39,6 +39,7 @@ import { FONT_INTER, FONT_SERIF, TYPOGRAPHY } from '@/constants/fonts';
 import { LinearGradient } from 'expo-linear-gradient';
 import LottieView from 'lottie-react-native';
 import { auth } from '@/config/firebase';
+import { acknowledgePlan, hasAcknowledgedPlan } from '@/utils/planFeedback';
 
 // =============================================================================
 // SUB-COMPONENTS
@@ -289,6 +290,8 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ route }) => {
   // Action plan state (new system)
   const [actionPlan, setActionPlan] = useState<ActionPlanResponse | null>(null);
   const [feedbackPromptSeconds, setFeedbackPromptSeconds] = useState<number>(30); // Default 30 seconds
+  const [feedbackCheckedPlan, setFeedbackCheckedPlan] = useState<number | null>(null);
+  const [feedbackAcknowledgedPlan, setFeedbackAcknowledgedPlan] = useState<number | null>(null);
   const [isSubmittingFeedback, setIsSubmittingFeedback] = useState(false);
 
   // Refresh status for 2x plan refresh reward
@@ -900,10 +903,29 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ route }) => {
     }, []) // Empty dependency - focus is the trigger, not state changes
   );
 
-  // Show feedback popup ONCE per session, 30 seconds after assignments load
-  // SIMPLE: Just show once per session, no plan_source complexity
+  // Restore acknowledgement before arming a timer for this account's plan.
+  useEffect(() => {
+    const uid = auth.currentUser?.uid;
+    const planId = assignments?.plan_id;
+    if (!uid || !planId) return;
+    let active = true;
+    feedbackShownTodayRef.current = false;
+    setFeedbackCheckedPlan(null);
+    setFeedbackAcknowledgedPlan(null);
+    hasAcknowledgedPlan(AsyncStorage, uid, planId, assignments?.feedback_collected)
+      .then(acknowledged => {
+        if (active) setFeedbackAcknowledgedPlan(acknowledged ? planId : null);
+      })
+      .catch(() => {})
+      .finally(() => { if (active) setFeedbackCheckedPlan(planId); });
+    return () => { active = false; };
+  }, [assignments?.plan_id, assignments?.feedback_collected]);
+
+  // Prompt once for an unanswered plan; successful feedback survives relaunch.
   const startFeedbackTimer = useCallback(() => {
     const instanceId = componentIdRef.current;
+    const planId = assignments?.plan_id;
+    if (!planId || feedbackCheckedPlan !== planId || feedbackAcknowledgedPlan === planId) return;
 
     // Already shown this session
     if (feedbackShownTodayRef.current) {
@@ -944,7 +966,7 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ route }) => {
         inactivityTimerRef.current = null;
       }
     }, timeoutMs);
-  }, [feedbackPromptSeconds]);
+  }, [feedbackPromptSeconds, assignments?.plan_id, feedbackCheckedPlan, feedbackAcknowledgedPlan]);
 
   // Reset inactivity timer - DEPRECATED: Now using startFeedbackTimer instead
   // Keeping for cleanup purposes only
@@ -984,6 +1006,11 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ route }) => {
         );
 
         if (result?.success) {
+          const uid = auth.currentUser?.uid;
+          if (uid) {
+            setFeedbackAcknowledgedPlan(actionPlan.plan_id);
+            await acknowledgePlan(AsyncStorage, uid, actionPlan.plan_id).catch(() => {});
+          }
           console.log(`✅ [HomeScreen:${instanceId}] Plan marked as satisfactory: ${result.message}`);
         }
       } catch (error) {
@@ -1012,6 +1039,11 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ route }) => {
       );
 
       if (result?.success) {
+        const uid = auth.currentUser?.uid;
+        if (uid) {
+          setFeedbackAcknowledgedPlan(actionPlan.plan_id);
+          await acknowledgePlan(AsyncStorage, uid, actionPlan.plan_id).catch(() => {});
+        }
         console.log(`✅ [HomeScreen:${instanceId}] Items replaced successfully: ${result.message}`);
 
         // Refresh assignments to get updated data
@@ -2109,7 +2141,7 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ route }) => {
               </View>
             )}
           </View>
-          <TouchableOpacity style={styles.calendarButton} onPress={handleCalendarPress}>
+          <TouchableOpacity style={styles.calendarButton} onPress={handleCalendarPress} accessibilityRole="button" accessibilityLabel="Open cycle calendar">
             <Image
               source={require('../../assets/icons/IconCalendar.png')}
               style={styles.calendarIcon}
@@ -2316,14 +2348,18 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ route }) => {
                   <ActionPlanTimeline
                     dateLabel={assignments?.date ? formatDate(assignments.date) : '15th July, 2025'}
                     assignments={assignments.assignments}
+                    planDate={assignments.date}
+                    planTimezone={cycleInfo?.timezone}
                     weeklyCheckinStatus={assignments.weekly_checkin}
                   />
                 ) : (
                   <TypeActionPlan
                     dateLabel={assignments?.date ? formatDate(assignments.date) : '15th July, 2025'}
                     assignments={assignments.assignments}
+                    planDate={assignments.date}
+                    planTimezone={cycleInfo?.timezone}
                     weeklyCheckinStatus={assignments.weekly_checkin}
-                    topConcern={assignments.primary_hormone || 'your symptoms'}
+                    topConcern={assignments.top_concern || 'your symptoms'}
                   />
                 )
               ) : (
@@ -2403,6 +2439,7 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ route }) => {
       <CalendarBottomSheet
         visible={showCalendar}
         onClose={() => setShowCalendar(false)}
+        onUpdated={setCycleInfo}
       />
 
       {/* Daily Review Modal - Next Day Review System (MANDATORY - blocks home until complete) */}

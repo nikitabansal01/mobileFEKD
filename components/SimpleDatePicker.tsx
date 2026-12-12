@@ -8,6 +8,7 @@ import {
     View,
 } from 'react-native';
 import { responsiveFontSize, responsiveHeight, responsiveWidth } from 'react-native-responsive-dimensions';
+import { calendarDayTime, isCalendarDateWithinBounds } from '../utils/calendarDate';
 
 const { width: screenWidth } = Dimensions.get('window');
 
@@ -82,15 +83,21 @@ const SimpleDatePicker: React.FC<SimpleDatePickerProps> = ({
 
   const handleDateSelect = (day: number) => {
     const newDate = new Date(currentYear, currentMonth, day);
-    setSelectedDate(newDate);
+    if (isCalendarDateWithinBounds(newDate, minimumDate, maximumDate)) setSelectedDate(newDate);
   };
 
   const handleConfirm = () => {
+    if (!isCalendarDateWithinBounds(selectedDate, minimumDate, maximumDate)) return;
     onDateChange(selectedDate);
     onClose();
   };
 
+  const canGoPrevious = calendarDayTime(new Date(currentYear, currentMonth, 0)) >= calendarDayTime(minimumDate);
+  const canGoNext = calendarDayTime(new Date(currentYear, currentMonth + 1, 1)) <= calendarDayTime(maximumDate);
+  const canConfirm = isCalendarDateWithinBounds(selectedDate, minimumDate, maximumDate);
+
   const goToPreviousMonth = () => {
+    if (!canGoPrevious) return;
     if (currentMonth === 0) {
       setCurrentMonth(11);
       setCurrentYear(currentYear - 1);
@@ -100,6 +107,7 @@ const SimpleDatePicker: React.FC<SimpleDatePickerProps> = ({
   };
 
   const goToNextMonth = () => {
+    if (!canGoNext) return;
     if (currentMonth === 11) {
       setCurrentMonth(0);
       setCurrentYear(currentYear + 1);
@@ -122,10 +130,14 @@ const SimpleDatePicker: React.FC<SimpleDatePickerProps> = ({
     for (let day = 1; day <= daysInMonth; day++) {
       const isSelectedDay = isSelected(day);
       const isTodayDay = isToday(day);
+      const isDisabledDay = !isCalendarDateWithinBounds(new Date(currentYear, currentMonth, day), minimumDate, maximumDate);
       
       days.push(
         <TouchableOpacity
           key={day}
+          disabled={isDisabledDay}
+          accessibilityLabel={`${months[currentMonth]} ${day}, ${currentYear}`}
+          accessibilityState={{ disabled: isDisabledDay, selected: isSelectedDay }}
           style={[
             styles.dayCell,
             isSelectedDay && styles.selectedDay,
@@ -136,7 +148,8 @@ const SimpleDatePicker: React.FC<SimpleDatePickerProps> = ({
           <Text style={[
             styles.dayText,
             isTodayDay && !isSelectedDay && styles.todayDayText,
-            isSelectedDay && styles.selectedDayText
+            isSelectedDay && styles.selectedDayText,
+            isDisabledDay && styles.disabledDayText
           ]}>
             {day}
           </Text>
@@ -162,20 +175,20 @@ const SimpleDatePicker: React.FC<SimpleDatePickerProps> = ({
               <Text style={styles.cancelButtonText}>Cancel</Text>
             </TouchableOpacity>
             <Text style={styles.headerTitle}>Select Date</Text>
-            <TouchableOpacity onPress={handleConfirm} style={styles.confirmButton}>
+            <TouchableOpacity onPress={handleConfirm} disabled={!canConfirm} style={[styles.confirmButton, !canConfirm && styles.disabledControl]}>
               <Text style={styles.confirmButtonText}>Done</Text>
             </TouchableOpacity>
           </View>
 
           {/* Month Navigation */}
           <View style={styles.monthNavigation}>
-            <TouchableOpacity onPress={goToPreviousMonth} style={styles.navButton}>
+            <TouchableOpacity onPress={goToPreviousMonth} disabled={!canGoPrevious} accessibilityLabel="Previous month" style={[styles.navButton, !canGoPrevious && styles.disabledControl]}>
               <Text style={styles.navButtonText}>‹</Text>
             </TouchableOpacity>
             <Text style={styles.monthYearText}>
               {months[currentMonth]} {currentYear}
             </Text>
-            <TouchableOpacity onPress={goToNextMonth} style={styles.navButton}>
+            <TouchableOpacity onPress={goToNextMonth} disabled={!canGoNext} accessibilityLabel="Next month" style={[styles.navButton, !canGoNext && styles.disabledControl]}>
               <Text style={styles.navButtonText}>›</Text>
             </TouchableOpacity>
           </View>
@@ -324,6 +337,12 @@ const styles = StyleSheet.create({
     fontSize: responsiveFontSize(1.6),
     fontFamily: 'Inter400',
     color: '#333333',
+  },
+  disabledDayText: {
+    color: '#b6b6b6',
+  },
+  disabledControl: {
+    opacity: 0.35,
   },
   selectedDayText: {
     color: '#ffffff',

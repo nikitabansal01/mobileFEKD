@@ -3,6 +3,7 @@ import FixedBottomContainer from '@/components/FixedBottomContainer';
 import PrimaryButton from '@/components/PrimaryButton';
 import apiPromiseManager from '@/services/apiPromiseManager';
 import homeService, { AssignmentsResponse, CyclePhaseResponse } from '@/services/homeService';
+import { completeActionAndRefresh } from '@/utils/actionCompletion';
 import { useNavigation } from '@react-navigation/native';
 import { StackNavigationProp } from '@react-navigation/stack';
 import LottieView from 'lottie-react-native';
@@ -59,6 +60,9 @@ const ActionCompletedScreen: React.FC<ActionCompletedScreenProps> = ({ route }) 
   const [showHormoneIcon, setShowHormoneIcon] = useState(false);
   const [playUnboxing, setPlayUnboxing] = useState(false);
   const [showMovingGlow, setShowMovingGlow] = useState(false);
+  const [completionStatus, setCompletionStatus] = useState<'saving' | 'saved' | 'error'>('saving');
+  const completionInFlightRef = useRef(false);
+  const mountedRef = useRef(false);
   
   // Animation values - use useRef to persist across renders
   const fadeAnim = useRef(new Animated.Value(1)).current;
@@ -115,42 +119,41 @@ const ActionCompletedScreen: React.FC<ActionCompletedScreenProps> = ({ route }) 
         return { success: false, assignmentCompleted: false, todayAssignments: null, cyclePhaseData: null };
       }
 
-      const completeSuccess = await homeService.completeAssignment(action.id);
-      
-      if (completeSuccess) {
-        const [refreshedAssignments, refreshedCyclePhase] = await Promise.all([
-          homeService.getTodayAssignments(),
-          homeService.getCyclePhase()
-        ]);
-        
-        if (refreshedAssignments) {
-          setTodayAssignments(refreshedAssignments);
-        }
-
-        if (refreshedCyclePhase) {
-          setCyclePhaseData(refreshedCyclePhase);
-        }
-
-        return { 
-          success: true, 
-          assignmentCompleted: true, 
-          todayAssignments: refreshedAssignments,
-          cyclePhaseData: refreshedCyclePhase
-        };
-      } else {
-        return { success: false, assignmentCompleted: false, todayAssignments: null, cyclePhaseData: null };
+      const result = await completeActionAndRefresh(action.id, homeService);
+      if (mountedRef.current) {
+        setTodayAssignments(result.todayAssignments);
+        setCyclePhaseData(result.cyclePhaseData);
       }
+      return result;
     } catch (error) {
       return { success: false, assignmentCompleted: false, todayAssignments: null, cyclePhaseData: null };
     }
   };
 
-  useEffect(() => {
-    // Call API immediately in background, no blank screens
-    if (action?.id) {
+  const saveCompletion = async () => {
+    if (completionInFlightRef.current) return;
+    if (!action?.id) {
+      setCompletionStatus('error');
+      return;
+    }
+    completionInFlightRef.current = true;
+    setCompletionStatus('saving');
+    try {
       const apiPromise = callBackgroundAPIs();
       apiPromiseManager.setActivePromise(action.id, apiPromise);
+      const result = await apiPromise;
+      if (mountedRef.current) setCompletionStatus(result.assignmentCompleted ? 'saved' : 'error');
+    } catch {
+      if (mountedRef.current) setCompletionStatus('error');
+    } finally {
+      completionInFlightRef.current = false;
     }
+  };
+
+  useEffect(() => {
+    mountedRef.current = true;
+    void saveCompletion();
+    return () => { mountedRef.current = false; };
   }, [action?.id]);
 
   // Show moving glow 500ms after unboxing animation starts
@@ -209,18 +212,18 @@ const ActionCompletedScreen: React.FC<ActionCompletedScreenProps> = ({ route }) 
 
   const handleContinue = () => {
     if (todayAssignments && cyclePhaseData) {
-      navigation.navigate('MainScreenTabs', { 
+      navigation.popTo('MainScreenTabs', {
         refreshedData: todayAssignments,
         cyclePhaseData: cyclePhaseData,
         skipLoading: true 
       });
     } else if (todayAssignments) {
-      navigation.navigate('MainScreenTabs', { 
+      navigation.popTo('MainScreenTabs', {
         refreshedData: todayAssignments,
         skipTodayLoading: true 
       });
     } else {
-      navigation.navigate('MainScreenTabs', {});
+      navigation.popTo('MainScreenTabs', {});
     }
   };
 
@@ -244,11 +247,22 @@ const ActionCompletedScreen: React.FC<ActionCompletedScreenProps> = ({ route }) 
           />
         </View>
         
-        <Text style={styles.tapToUnlockText}>Tap to unlock your gift!</Text>
+        <Text style={styles.tapToUnlockText}>
+          {completionStatus === 'saving' ? 'Saving your action...' : completionStatus === 'error' ? "Couldn't save your action. Tap to retry." : 'Tap to unlock your gift!'}
+        </Text>
         
         <TouchableOpacity 
           style={styles.touchArea}
+          disabled={completionStatus === 'saving'}
+          accessibilityRole="button"
+          accessibilityLabel={completionStatus === 'error' ? 'Retry saving action' : 'Unlock your gift'}
+          accessibilityState={{ disabled: completionStatus === 'saving', busy: completionStatus === 'saving' }}
           onPress={() => {
+            if (completionStatus === 'error') {
+              void saveCompletion();
+              return;
+            }
+            if (completionStatus !== 'saved') return;
             setCurrentPhase('final');
             setShowContent(true);
             setPlayUnboxing(true); // Start unboxing animation
@@ -350,7 +364,7 @@ const ActionCompletedScreen: React.FC<ActionCompletedScreenProps> = ({ route }) 
               You brought {getHormoneName(action?.hormones || [])} one step closer to harmony!
             </Text>
             <Text style={styles.subtitle}>
-              This helps support calm, clear-headed days through your luteal phase.
+              Small, consistent steps help you build your daily routine.
             </Text>
           </View>
         </Animated.View>

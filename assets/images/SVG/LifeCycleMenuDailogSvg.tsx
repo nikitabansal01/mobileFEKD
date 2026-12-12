@@ -1,7 +1,7 @@
 import * as React from "react";
 import { Text } from "react-native";
 import Svg, { Defs, Mask, Path } from "react-native-svg";
-const LifeCycleMenuDailogSvg = ({title,highlighted}) => (
+const LifeCycleMenuDailogSvg = ({title,highlighted}: {title: React.ReactNode; highlighted: React.ReactNode}) => (
   <Svg width={224} height={60} viewBox="0 0 224 60" fill="none">
      <Defs>
       <Text

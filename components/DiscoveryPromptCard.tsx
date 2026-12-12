@@ -15,7 +15,7 @@ import {
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { moderateScale, scale, verticalScale } from 'react-native-size-matters';
-import { FONT_FAMILIES } from '../constants/fonts';
+import { FONT_INTER } from '../constants/fonts';
 import type { DiscoveryPrompt } from '../services/personalizationService';
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -124,7 +124,7 @@ const styles = StyleSheet.create({
         marginRight: scale(8),
     },
     headerTitle: {
-        fontFamily: FONT_FAMILIES.semiBold,
+        fontFamily: FONT_INTER.semiBold,
         fontSize: moderateScale(14),
         color: '#6F6F6F',
         letterSpacing: 1,
@@ -164,13 +164,13 @@ const styles = StyleSheet.create({
         flex: 1,
     },
     promptTitle: {
-        fontFamily: FONT_FAMILIES.semiBold,
+        fontFamily: FONT_INTER.semiBold,
         fontSize: moderateScale(15),
         color: '#333',
         marginBottom: verticalScale(4),
     },
     promptQuestion: {
-        fontFamily: FONT_FAMILIES.regular,
+        fontFamily: FONT_INTER.regular,
         fontSize: moderateScale(13),
         color: '#6F6F6F',
         fontStyle: 'italic',
@@ -186,12 +186,12 @@ const styles = StyleSheet.create({
         paddingHorizontal: scale(16),
     },
     exploreButtonText: {
-        fontFamily: FONT_FAMILIES.semiBold,
+        fontFamily: FONT_INTER.semiBold,
         fontSize: moderateScale(14),
         color: '#A29AEA',
     },
     exploreButtonArrow: {
-        fontFamily: FONT_FAMILIES.semiBold,
+        fontFamily: FONT_INTER.semiBold,
         fontSize: moderateScale(16),
         color: '#A29AEA',
         marginLeft: scale(6),

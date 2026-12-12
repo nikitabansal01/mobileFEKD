@@ -1,4 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as SecureStore from 'expo-secure-store';
+import { Platform } from 'react-native';
 import { signOut } from 'firebase/auth';
 import { auth, signInWithEmail } from '@/config/firebase';
 import sessionService from './sessionService';
@@ -30,21 +32,30 @@ class AuthService {
    */
   async saveCredentials(email: string, password: string, rememberMe: boolean): Promise<void> {
     try {
+      // Remove the old plaintext value even when the secure write fails.
+      await AsyncStorage.removeItem(STORAGE_KEYS.SAVED_PASSWORD);
+      if (Platform.OS !== 'web') {
+        if (rememberMe && password) {
+          await SecureStore.setItemAsync(STORAGE_KEYS.SAVED_PASSWORD, password);
+        } else {
+          await SecureStore.deleteItemAsync(STORAGE_KEYS.SAVED_PASSWORD);
+        }
+      }
       await AsyncStorage.setItem(STORAGE_KEYS.REMEMBER_ME, JSON.stringify(rememberMe));
       
       if (rememberMe) {
         // Save credentials for auto-fill on next login
         await AsyncStorage.setItem(STORAGE_KEYS.SAVED_EMAIL, email);
-        await AsyncStorage.setItem(STORAGE_KEYS.SAVED_PASSWORD, password);
-        console.log('✅ Credentials saved for remember me');
+        console.log('✅ Remember me preference saved');
       } else {
         // Clear saved credentials if remember me is disabled
         await AsyncStorage.removeItem(STORAGE_KEYS.SAVED_EMAIL);
-        await AsyncStorage.removeItem(STORAGE_KEYS.SAVED_PASSWORD);
         console.log('🔒 Credentials not saved (remember me disabled)');
       }
     } catch (error) {
-      console.error('Error saving credentials:', error);
+      // Never fall back to storing a password in AsyncStorage/localStorage.
+      await AsyncStorage.removeItem(STORAGE_KEYS.REMEMBER_ME);
+      console.error('Could not save remember me preference');
     }
   }
 
@@ -85,11 +96,14 @@ class AuthService {
    */
   async getSavedCredentials(): Promise<{ email: string; password: string } | null> {
     try {
+      // Older builds saved passwords in AsyncStorage. Require a fresh sign-in
+      // rather than reading/migrating that reusable plaintext credential.
+      await AsyncStorage.removeItem(STORAGE_KEYS.SAVED_PASSWORD);
       const rememberMe = await AsyncStorage.getItem(STORAGE_KEYS.REMEMBER_ME);
       
       if (rememberMe === 'true') {
         const email = await AsyncStorage.getItem(STORAGE_KEYS.SAVED_EMAIL);
-        const password = await AsyncStorage.getItem(STORAGE_KEYS.SAVED_PASSWORD);
+        const password = Platform.OS === 'web' ? null : await SecureStore.getItemAsync(STORAGE_KEYS.SAVED_PASSWORD);
         
         if (email && password) {
           console.log('✅ Retrieved saved credentials');
@@ -126,6 +140,7 @@ class AuthService {
    */
   async attemptAutoLogin(): Promise<{ success: boolean; user?: any; needsPassword?: boolean }> {
     try {
+      await AsyncStorage.removeItem(STORAGE_KEYS.SAVED_PASSWORD);
       // First check if Firebase still has the user session
       const currentUser = auth.currentUser;
       if (currentUser) {
@@ -190,7 +205,7 @@ class AuthService {
   /**
    * Logout user
    * - Clears session
-   * - Keeps credentials only if "Remember Me" was enabled
+   * - Keeps the email preference; removes the password on explicit sign-out
    * 
    * @returns Promise<void>
    */
@@ -211,6 +226,11 @@ class AuthService {
       // Clear logged in state
       await AsyncStorage.removeItem(STORAGE_KEYS.IS_LOGGED_IN);
       await AsyncStorage.removeItem(STORAGE_KEYS.USER_UID);
+      await AsyncStorage.removeItem(STORAGE_KEYS.SAVED_PASSWORD);
+      // Clear auto-login flags before secure deletion. A storage failure must
+      // not allow a later launch to sign back into the signed-out account.
+      await AsyncStorage.removeItem(STORAGE_KEYS.REMEMBER_ME);
+      if (Platform.OS !== 'web') await SecureStore.deleteItemAsync(STORAGE_KEYS.SAVED_PASSWORD);
 
       if (!rememberMe) {
         // Clear all saved credentials if remember me was not enabled
@@ -219,8 +239,8 @@ class AuthService {
         await AsyncStorage.removeItem(STORAGE_KEYS.REMEMBER_ME);
         console.log('🔒 Cleared all credentials (remember me was disabled)');
       } else {
-        // Keep credentials for next login
-        console.log('💾 Keeping saved credentials (remember me was enabled)');
+        await AsyncStorage.setItem(STORAGE_KEYS.REMEMBER_ME, 'true');
+        console.log('💾 Keeping saved email (remember me was enabled)');
       }
 
       console.log('✅ Logout complete');
@@ -250,6 +270,7 @@ class AuthService {
       await AsyncStorage.removeItem(STORAGE_KEYS.SAVED_EMAIL);
       await AsyncStorage.removeItem(STORAGE_KEYS.SAVED_PASSWORD);
       await AsyncStorage.removeItem(STORAGE_KEYS.REMEMBER_ME);
+      if (Platform.OS !== 'web') await SecureStore.deleteItemAsync(STORAGE_KEYS.SAVED_PASSWORD);
       
       console.log('✅ Full logout complete - all data cleared');
     } catch (error) {

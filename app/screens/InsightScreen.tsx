@@ -1,14 +1,23 @@
 import Images from '@/assets/images';
+import { EDUCATIONAL_CYCLE_DATA, ILLUSTRATIVE_CYCLE_DAYS, illustrativeHormoneValue } from '@/utils/illustrativeCycle';
+import { loadInsightsData, InsightsData } from '@/services/personalInsightsService';
+import SeverityHistoryChart from '@/components/SeverityHistoryChart';
+import { severityRecords, severitySummary, questRecords, concernKey, concernOptions,
+  checkinRecords, recordedFactors, availableInsightMonths } from '@/utils/insightRecords';
+import { parseCalendarDate } from '@/utils/calendarDate';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
+import type { StackNavigationProp } from '@react-navigation/stack';
 import { LinearGradient } from 'expo-linear-gradient';
 import React, { useEffect, useRef, useState } from 'react';
+import { getAuth } from 'firebase/auth';
 import {
   Dimensions,
   FlatList,
   Image,
   Modal,
   Platform,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -23,321 +32,89 @@ import Svg, { Line } from 'react-native-svg';
 import { FONT_FAMILIES as FONTS } from '../../constants/fonts';
 
 const { width: screenWidth } = Dimensions.get('window');
+type InsightStackParams = {
+  MainScreenTabs: undefined;
+  ChatbotScreen: { conversationContext: { context: 'know_body'; initialMessage: string; userResponse: string } };
+};
 
 const InsightScreen = () => {
-  const navigation = useNavigation();
-  const [selectedMonth, setSelectedMonth] = useState('Month');
+  const navigation = useNavigation<StackNavigationProp<InsightStackParams, 'MainScreenTabs'>>();
+  const [selectedMonth, setSelectedMonth] = useState(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  });
+  const [data, setData] = useState<InsightsData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [selectedConcern, setSelectedConcern] = useState('');
+  const [showMonthModal, setShowMonthModal] = useState(false);
   const [showConcernModal, setShowConcernModal] = useState(false);
   const cycleChartScrollRef = useRef<ScrollView>(null);
+  const pageScrollRef = useRef<ScrollView>(null);
+  const loadedUidRef = useRef<string | null>(null);
+  const monthChosenRef = useRef(false);
 
-  // Cycle start date (Oct 25, 2024) - This should come from user data in real app
-  const CYCLE_START_DATE = new Date(2025, 15, 25); // Oct 25, 2024 (month is 0-indexed, so 9 = October)
-  const CYCLE_LENGTH = 28; // 28-day cycle
+  useFocusEffect(React.useCallback(() => {
+    const controller = new AbortController();
+    let active = true;
+    const uid = getAuth().currentUser?.uid || null;
+    if (loadedUidRef.current !== uid) {
+      loadedUidRef.current = uid;
+      setData(null);
+      setSelectedConcern('');
+      monthChosenRef.current = false;
+    }
+    const timeout = setTimeout(() => controller.abort(), 30000);
+    setLoading(true);
+    setLoadError(null);
+    loadInsightsData(controller.signal).then(result => {
+      if (!active) return;
+      setData(result);
+      const options = concernOptions(result.profile, result.trends);
+      setSelectedConcern(previous => options.find(option => concernKey(option) === concernKey(previous)) || options[0] || previous);
+      if (!monthChosenRef.current) setSelectedMonth(result.asOfDate.slice(0, 7));
+    }).catch(() => {
+      if (active) setLoadError('Could not load insights. Please try again.');
+    }).finally(() => {
+      clearTimeout(timeout);
+      if (active) setLoading(false);
+    });
+    return () => { active = false; clearTimeout(timeout); controller.abort(); };
+  }, [reloadKey]));
 
-  // Calculate current day in cycle (1-28, then loops)
-  const getCurrentCycleDay = () => {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const cycleStart = new Date(CYCLE_START_DATE);
-    cycleStart.setHours(0, 0, 0, 0);
-
-    const diffTime = today.getTime() - cycleStart.getTime();
-    const diffDays = Math.floor(diffTime / (1000 * 60 * 60 * 24));
-
-    // Calculate day in current cycle (1-28), loops back to 1 after day 28
-    // Handle negative days (if today is before cycle start) and modulo for looping
-    const cycleDay = ((diffDays % CYCLE_LENGTH) + CYCLE_LENGTH) % CYCLE_LENGTH;
-    return cycleDay === 0 ? CYCLE_LENGTH : cycleDay;
+  const now = new Date();
+  const asOfDate = data?.asOfDate || `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const concerns = concernOptions(data?.profile || null, data?.trends || null);
+  const scopedCheckins = checkinRecords(data?.trends || null, selectedConcern, selectedMonth, asOfDate);
+  const ratings = severityRecords(data?.trends || null, selectedConcern, selectedMonth, asOfDate);
+  const factorHistory = recordedFactors(scopedCheckins);
+  const quests = questRecords(data?.assignments?.hormone_stats);
+  const months = availableInsightMonths(data?.trends || null, asOfDate);
+  const monthLabel = (month: string) => {
+    const [year, number] = month.split('-').map(Number);
+    return new Date(year, number - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+  };
+  const selectConcern = (direction: number) => {
+    if (!concerns.length) return;
+    const index = concerns.findIndex(value => concernKey(value) === concernKey(selectedConcern));
+    setSelectedConcern(concerns[(Math.max(index, 0) + direction + concerns.length) % concerns.length]);
   };
 
-  const currentCycleDay = getCurrentCycleDay();
+  // Preserve the existing educational 28-day illustration. The phase caption
+  // comes from the same survey-based API as Home, never from these sample curves.
+  const CYCLE_LENGTH = ILLUSTRATIVE_CYCLE_DAYS;
+  const actualCycleDay = data?.cycle?.cycle_info?.cycle_day;
+  const knownPhase = /menses|menstrual|follicular|ovulation|luteal/i.test(data?.cycle?.cycle_info.phase || '');
+  const showCycleMarker = knownPhase && Number.isInteger(actualCycleDay) && actualCycleDay! >= 1 && actualCycleDay! <= CYCLE_LENGTH &&
+    (!data?.cycle?.cycle_info.cycle_length_days || data.cycle.cycle_info.cycle_length_days === ILLUSTRATIVE_CYCLE_DAYS);
+  const currentCycleDay = showCycleMarker ? actualCycleDay! : 1;
 
   // Calculate vertical line position based on current cycle day
   const todayVerticalLineLeft = 14 + ((currentCycleDay - 1) * 2 * 20) + 10;
 
   // Get hormone value for a specific day in cycle (1-28, maps to data index since 2 points per day)
-  const getHormoneValue = (day: number, hormoneType: 'progesterone' | 'estrogen' | 'testosterone' | 'lh') => {
-    // Validate day parameter
-    if (!day || day < 1 || day > CYCLE_LENGTH) {
-      console.warn(`Invalid day value: ${day}. Using day 1 as fallback.`);
-      day = 1;
-    }
-
-    // Map cycle day (1-28) to data index
-    // Each day has 2 data points: day 1 = indices 0,1; day 2 = indices 2,3; etc.
-    const firstPointIndex = (day - 1) * 2;
-    const secondPointIndex = firstPointIndex + 1;
-
-    // Progesterone data - EXACT copy from your LineChart data prop
-    const progesteroneData = [
-      // Day 1
-      0.3, 0.3,
-      // Day 2
-      0.3, 0.3,
-      // Day 3
-      0.3, 0.3,
-      // Day 4
-      0.3, 0.3,
-      // Day 5
-      0.3, 0.3,
-      // Day 6
-      0.3, 0.3,
-      // Day 7
-      0.3, 0.3,
-      // Day 8
-      0.3, 0.3,
-      // Day 9
-      0.3, 0.3,
-      // Day 10
-      0.3, 0.3,
-      // Day 11
-      0.3, 0.3,
-      // Day 12
-      0.3, 0.3,
-      // Day 13
-      0.3, 0.3,
-      // Day 14
-      0.4, 0.6,
-      // Day 15
-      1.0, 1.6,
-      // Day 16
-      2.4, 3.4,
-      // Day 17
-      4.5, 5.5,
-      // Day 18
-      6.3, 6.9,
-      // Day 19
-      7.3, 7.5,
-      // Day 20
-      7.6, 7.6,
-      // Day 21
-      7.5, 7.3,
-      // Day 22
-      7.0, 6.6,
-      // Day 23
-      6.1, 5.5,
-      // Day 24
-      4.9, 4.3,
-      // Day 25
-      3.7, 3.1,
-      // Day 26
-      2.6, 2.1,
-      // Day 27
-      1.7, 1.3,
-      // Day 28
-      1.0, 0.7,
-      // Day 29
-      0.5, 0.4,
-      // Day 30
-      0.3, 0.3
-    ];
-
-    // Estrogen data - EXACT copy from your LineChart data2 prop
-    const estrogenData = [
-      // Day 1
-      1.3, 1.3,
-      // Day 2
-      1.3, 1.3,
-      // Day 3
-      1.3, 1.3,
-      // Day 4
-      1.33, 1.351,
-      // Day 5
-      1.4, 1.450,
-      // Day 6
-      1.5, 1.550,
-      // Day 7
-      1.6, 1.650,
-      // Day 8
-      1.7, 1.75,
-      // Day 9
-      1.82, 1.95,
-      // Day 10
-      2.1, 2.3,
-      // Day 11
-      2.5, 2.8,
-      // Day 12
-      3.3, 4.10,
-      // Day 13
-      5.5, 8.3,
-      // Day 14
-      8.3, 5.5,
-      // Day 15
-      2.65, 1.9,
-      // Day 16
-      2.5, 3.25,
-      // Day 17
-      3.9, 4.5,
-      // Day 18
-      4.95, 5.28,
-      // Day 19
-      5.55, 5.68,
-      // Day 20
-      5.75, 5.7,
-      // Day 21
-      5.53, 5.28,
-      // Day 22
-      4.96, 4.58,
-      // Day 23
-      4.25, 3.85,
-      // Day 24
-      3.5, 3.15,
-      // Day 25
-      2.85, 2.55,
-      // Day 26
-      2.25, 1.98,
-      // Day 27
-      1.8, 1.7,
-      // Day 28
-      1.8, 2,
-      // Day 29
-      2.2, 2.0,
-      // Day 30
-      1.6, 1.3
-    ];
-
-    // Testosterone data - EXACT copy from your LineChart data3 prop
-    const testosteroneData = [
-      // Day 1
-      0.8, 0.8,
-      // Day 2
-      0.8, 0.8,
-      // Day 3
-      0.8, 0.8,
-      // Day 4
-      0.8, 0.8,
-      // Day 5
-      0.8, 0.8,
-      // Day 6
-      0.8, 0.8,
-      // Day 7
-      0.8, 0.8,
-      // Day 8
-      0.8, 0.8,
-      // Day 9
-      0.8, 0.8,
-      // Day 10
-      0.8, 0.8,
-      // Day 11
-      0.8, 0.8,
-      // Day 12
-      0.8, 0.85,
-      // Day 13
-      1.105, 1.805,
-      // Day 14
-      2.41, 2.35,
-      // Day 15
-      1.66, 1.09,
-      // Day 16
-      0.85, 0.8,
-      // Day 17
-      0.8, 0.8,
-      // Day 18
-      0.8, 0.8,
-      // Day 19
-      0.8, 0.8,
-      // Day 20
-      0.8, 0.8,
-      // Day 21
-      0.8, 0.8,
-      // Day 22
-      0.8, 0.8,
-      // Day 23
-      0.8, 0.8,
-      // Day 24
-      0.8, 0.8,
-      // Day 25
-      0.8, 0.8,
-      // Day 26
-      0.8, 0.8,
-      // Day 27
-      0.8, 0.8,
-      // Day 28
-      0.8, 0.8,
-      // Day 29
-      0.8, 0.8,
-      // Day 30
-      0.8, 0.8
-    ];
-
-    // LH data - EXACT copy from your LineChart data4 prop
-    const lhData = [
-      // Day 1
-      1, 1,
-      // Day 2
-      1, 1,
-      // Day 3
-      1, 1,
-      // Day 4
-      1, 1,
-      // Day 5
-      1, 1,
-      // Day 6
-      1, 1,
-      // Day 7
-      1, 1,
-      // Day 8
-      1, 1,
-      // Day 9
-      1, 1,
-      // Day 10
-      1, 1,
-      // Day 11
-      1, 1,
-      // Day 12
-      1.03, 1.1,
-      // Day 13
-      1.5, 2.98,
-      // Day 14
-      7.65, 7.5,
-      // Day 15
-      2.47, 1.2,
-      // Day 16
-      1, 1,
-      // Day 17
-      1, 1,
-      // Day 18
-      1, 1,
-      // Day 19
-      1, 1,
-      // Day 20
-      1, 1,
-      // Day 21
-      1, 1,
-      // Day 22
-      1, 1,
-      // Day 23
-      1, 1,
-      // Day 24
-      1, 1,
-      // Day 25
-      1, 1,
-      // Day 26
-      1, 1,
-      // Day 27
-      1, 1,
-      // Day 28
-      1, 1,
-      // Day 29
-      1, 1,
-      // Day 30
-      1, 1
-    ];
-
-    // Get average of both points for the day
-    switch (hormoneType) {
-      case 'progesterone':
-        return (progesteroneData[firstPointIndex] + progesteroneData[secondPointIndex]) / 2 + 2;
-      case 'estrogen':
-        return (estrogenData[firstPointIndex] + estrogenData[secondPointIndex]) / 2 + 2;
-      case 'testosterone':
-        return (testosteroneData[firstPointIndex] + testosteroneData[secondPointIndex]) / 2 + 2;
-      case 'lh':
-        return (lhData[firstPointIndex] + lhData[secondPointIndex]) / 2 + 2;
-      default:
-        return 0;
-    }
-  };
+  const getHormoneValue = (day: number, type: keyof typeof EDUCATIONAL_CYCLE_DATA) => (illustrativeHormoneValue(day, type) ?? 0) + 2;
   // LineChart coordinate system parameters
   const CHART_HEIGHT = 200;
   const MAX_VALUE = 10;
@@ -373,20 +150,12 @@ const InsightScreen = () => {
   const estrogenTop = getChartYPosition(getHormoneValue(currentCycleDay, 'estrogen'));
   const testosteroneTop = getChartYPosition(getHormoneValue(currentCycleDay, 'testosterone'));
 
-  // Debug: Log the actual values
-  console.log('=== Hormone Values for Day', currentCycleDay, '===');
-  console.log('Progesterone value:', getHormoneValue(currentCycleDay, 'progesterone'), 'Y pos:', progesteroneTop);
-  console.log('Estrogen value:', getHormoneValue(currentCycleDay, 'estrogen'), 'Y pos:', estrogenTop);
-  console.log('Testosterone value:', getHormoneValue(currentCycleDay, 'testosterone'), 'Y pos:', testosteroneTop);
-  // Debug: Log current cycle day being used
-  console.log('Current cycle day:', currentCycleDay);
-
   // Calculate date label position based on current cycle day
   const todayDateLabelLeft = 14 + ((currentCycleDay - 1) * 2 * 20) + 5;
 
   // Current date label like "Wed\nSep 10"
   const todayLabel = (() => {
-    const now = new Date();
+    const now = parseCalendarDate(asOfDate) || new Date();
     const weekday = now.toLocaleDateString('en-US', { weekday: 'short' });
     const month = now.toLocaleDateString('en-US', { month: 'short' });
     const day = now.getDate();
@@ -412,7 +181,7 @@ const InsightScreen = () => {
   // Auto-scroll to current cycle day when page loads
   useEffect(() => {
     if (cycleChartScrollRef.current) {
-      setTimeout(() => {
+      const timer = setTimeout(() => {
         // Calculate position: (currentCycleDay - 1) * 2 * 20px spacing (2 points per day, 20px spacing) - offset for centering
         const scrollPosition = ((currentCycleDay - 1) * 2 * 20) - 100;
         cycleChartScrollRef.current?.scrollTo({
@@ -420,19 +189,29 @@ const InsightScreen = () => {
           animated: true
         });
       }, 1000); // Delay to ensure chart is rendered
+      return () => clearTimeout(timer);
     }
   }, [currentCycleDay]);
 
   const getCharacterImage = (title: string) => {
     switch (title) {
+      case 'Androgens': return Images.AndrogensBothHand;
+      case 'Insulin': return Images.InsulinBothHand;
+      case 'Thyroid': return Images.ThyroidBothHand;
       case 'Progesterone':
         return require('../../assets/images/hormoneBuddy/ProgesteroneBothHand.png');
+      case 'Estrogen':
+        return Images.EstrogenBothHand;
+      case 'LH':
+        return Images.LHCharacterBothHand;
+      case 'FSH':
+        return Images.GraphicFSHDefault;
       case 'Testosterone':
         return require('../../assets/images/hormoneBuddy/TestosteroneBothHand.png');
       case 'Cortisol':
         return require('../../assets/images/hormoneBuddy/CortisolBothHand.png');
       default:
-        return require('../../assets/images/hormoneBuddy/ProgesteroneBothHand.png');
+        return require('../../assets/images/auvra-avatar-1.png');
     }
   };
 
@@ -470,22 +249,24 @@ const InsightScreen = () => {
 
 
   const renderPrevButton = () => (
-    <TouchableOpacity style={styles.navButton} onPress={() => setShowConcernModal(true)}>
+    <TouchableOpacity style={styles.navButton} onPress={() => selectConcern(-1)} disabled={concerns.length < 2}
+      accessibilityRole="button" accessibilityLabel="Previous concern" accessibilityState={{ disabled: concerns.length < 2 }}>
       <Ionicons name="chevron-back" size={24} color="#6F6F6F" />
     </TouchableOpacity>
   );
 
   const renderNextButton = () => (
-    <TouchableOpacity style={styles.navButton} onPress={() => setShowConcernModal(true)}>
+    <TouchableOpacity style={styles.navButton} onPress={() => selectConcern(1)} disabled={concerns.length < 2}
+      accessibilityRole="button" accessibilityLabel="Next concern" accessibilityState={{ disabled: concerns.length < 2 }}>
       <Ionicons name="chevron-forward" size={24} color="#6F6F6F" />
     </TouchableOpacity>
   );
 
   const renderMonthSelector = () => (
     <View style={styles.monthSelector}>
-      <Text style={styles.monthText}>August 2025</Text>
-      <TouchableOpacity style={styles.monthDropdown}>
-        <Text style={styles.monthDropdownText}>{selectedMonth}</Text>
+      <Text style={styles.monthText}>{monthLabel(selectedMonth)}</Text>
+      <TouchableOpacity style={styles.monthDropdown} onPress={() => setShowMonthModal(true)} accessibilityRole="button" accessibilityLabel="Choose insights month">
+        <Text style={styles.monthDropdownText}>Month</Text>
         <Ionicons name="chevron-down" size={12} color="#404040" />
       </TouchableOpacity>
     </View>
@@ -494,114 +275,21 @@ const InsightScreen = () => {
   const renderProgressChart = () => (
     <View style={styles.progressCard}>
       <Text style={styles.progressText}>
-        You reported <Text style={styles.highlightText}>3 more clear-skin days</Text> compared to last month
+        {loading && !data ? 'Loading your check-in history…' : data?.trends === null || !data
+          ? 'Check-in history could not be loaded.' : scopedCheckins.length > 0 && ratings.length === 0
+            ? `${scopedCheckins.length} check-in${scopedCheckins.length === 1 ? '' : 's'} recorded. No severity rating was saved.`
+            : severitySummary(ratings)}
       </Text>
-
-      <View style={styles.chartContainer}>
-
-        {/* Bar Chart with Line Graph - Matching Figma Design */}
-        <View style={styles.chartVisualization}>
-          <View style={styles.chartVisualizationContainer}>
-            {/* Bars with equal height but different widths */}
-            <View style={styles.barsContainer}>
-              {/* Menstrual Bar */}
-              <View style={[styles.chartBar, styles.standardBar]}>
-                <Text style={styles.barLabel}>Menstrual</Text>
-              </View>
-
-              {/* Follicular Bar */}
-              <View style={[styles.chartBar, styles.standardBar]}>
-                <Text style={styles.barLabel}>Follicular</Text>
-              </View>
-
-              {/* Ovulation Bar */}
-              <View style={[styles.chartBar, styles.standardBar]}>
-                <Text style={styles.barLabel}>Ovulation</Text>
-              </View>
-
-              {/* Luteal Bar - Wider */}
-              <View style={[styles.chartBar, styles.wideBar]}>
-                <Text style={styles.barLabel}>Luteal</Text>
-              </View>
-            </View>
-
-            {/* Line Graph Overlay - Matching Figma Design */}
-            <View style={styles.lineGraphOverlay}>
-              <View style={styles.lineGraph}>
-                {/* Connecting lines between data points */}
-                <View style={[styles.lineSegment, { left: 28, top: 33, width: 70, transform: [{ rotate: '18deg' }] }]} />
-                <View style={[styles.lineSegment, { left: 92, top: 53, width: 70, transform: [{ rotate: '16deg' }] }]} />
-                <View style={[styles.lineSegment, { left: 156, top: 48, width: 88, transform: [{ rotate: '-20deg' }] }]} />
-                <View style={[styles.lineSegment, { left: 240, top: 37, width: 50, transform: [{ rotate: '15deg' }] }]} />
-
-                {/* Data points positioned to match Figma */}
-                <View style={[styles.dataPoint, { left: 28, top: 20 }]} />
-                <View style={[styles.dataPoint, { left: 92, top: 40 }]} />
-                <View style={[styles.dataPoint, { left: 156, top: 60 }]} />
-                <View style={[styles.dataPoint, { left: 240, top: 30 }]} />
-                <View style={[styles.dataPoint, { left: 284, top: 40 }]} />
-              </View>
-            </View>
-          </View>
+      {ratings.length > 0 && (
+        <View style={styles.chartContainer}>
+          <SeverityHistoryChart records={ratings} month={selectedMonth} />
+          <Text style={styles.disclaimerText}>Self-reported severity · 1–9 scale</Text>
         </View>
-
-        <View style={styles.chartLabels}>
-          <Text style={styles.chartLabel}>Aug{'\n'}Wk 1</Text>
-          <Text style={styles.chartLabel}>Aug{'\n'}Wk 2</Text>
-          <Text style={styles.chartLabel}>Aug{'\n'}Wk 3</Text>
-          <Text style={styles.chartLabel}>Aug{'\n'}Wk 4</Text>
-          <Text style={styles.chartLabel}>Aug{'\n'}Wk 5</Text>
-        </View>
-      </View>
+      )}
     </View>
   );
 
-  const renderHormoneQuest = (title: string, description: string, progress: number, total: number, color: string, progessColor: string, bgColor: string) => (
-    <TouchableOpacity
-      onPress={() => {
-        navigation.navigate('ChatbotScreen', {
-          conversationContext: {
-            context: 'know_body',
-            initialMessage: `I want to learn about my ${title}`,
-            userResponse: `I want to learn about my ${title}`
-          }
-        });
-      }}
-      activeOpacity={0.8}
-    >
-      <LinearGradient
-        colors={getGradientColors(color)}
-        start={{ x: 0.59, y: 0.18 }}
-        end={{ x: 0.41, y: 0.82 }}
-        style={styles.hormoneQuest}
-      >
-        <View style={styles.hormoneQuestContent}>
-          <View style={styles.hormoneInfo}>
-            <Text style={[styles.hormoneTitle, { color }]}>{title}</Text>
-            <Text style={styles.hormoneDescription}>{description}</Text>
-          </View>
-          <View style={styles.actionPlanHormoneCharacter}>
-            {/* Character illustration */}
-            <Image
-              source={getCharacterImage(title)}
-              style={styles.actionPlanCharacterImage}
-              resizeMode="contain"
-            />
-          </View>
-        </View>
 
-        <View style={styles.progressSection}>
-          <View style={styles.progressBarContainer}>
-            <View style={[styles.progressBar, { backgroundColor: progessColor, width: `${(progress / total) * 100}%` }]} />
-          </View>
-          <View style={styles.progressInfo}>
-            <Text style={styles.hormoneProgressText}>{progress}/{total} actions completed</Text>
-            <Ionicons name="chevron-forward" size={16} color="#949494" />
-          </View>
-        </View>
-      </LinearGradient>
-    </TouchableOpacity>
-  );
 
   const renderActionItem = (emoji: string, label: string) => (
     <View style={styles.actionItem}>
@@ -656,197 +344,15 @@ const InsightScreen = () => {
     </View>
   );
 
-  return (
-    <SafeAreaView style={styles.container}>
-      <ScrollView style={styles.scrollView} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-        <View style={styles.header}>
-          <Text style={styles.headerTitle}>Insights on top concerns</Text>
-        </View>
-
-        <View style={styles.titleSection}>
-          {renderPrevButton()}
-          <Text style={styles.mainTitle}>Acne</Text>
-          {renderNextButton()}
-        </View>
-
-        {renderMonthSelector()}
-
-        {renderProgressChart()}
-
-        {renderDivider('Your hormone quests till now')}
-
-        {/* <View style={styles.concernCard}>
-          <View style={styles.concernHeader}>
-            <View style={styles.concernDot} />
-            <Text style={styles.concernTitle}>Acne can potentially worsen</Text>
-          </View>
-
-       
-
-        </View>
-        <View style={{ flex: 1 }}>
-          <FlatList
-            horizontal
-            data={[
-              {
-                id: 'c1x',
-                title: 'Lower calming support',
-                description: 'less skin-calming effect, so acne can worsen',
-                color: '#FF87B4',
-                arrow: '↓',
-                bgColor: 'rgba(251, 144, 187, 0.12)',
-                image: Images.EstrogenBothHand,
-              },
-              {
-                id: 'c2x',
-                title: 'Oil production shifts',
-                description: 'Oil and inflammation can rise; watch pores',
-                color: '#0E8FC1',
-                arrow: '↑↓',
-                bgColor: 'rgba(203, 240, 255, 0.25)',
-                image: Images.ProgesteroneBothHand,
-              }
-            ]}
-            keyExtractor={(item) => item.id}
-            // showsHorizontalScrollIndicator={true}
-            // contentContainerStyle={styles.concernSliderContainer}
-            // ItemSeparatorComponent={() => <View style={{ flex: 1, width: responsiveWidth(3) }} />}
-            snapToInterval={responsiveWidth(100)}
-            decelerationRate="fast"
-            snapToAlignment="start"
-            renderItem={({ item }) => (
-              <TouchableWithoutFeedback onPress={() => { }}>
-                <View>
-                 
-                  <Text style={styles.concernSlideDraft}>{item.description}</Text>
-                </View>
-              </TouchableWithoutFeedback>
-            )}
-          />
-        </View> */}
-
-        <View style={styles.actionPlanCard}>
-          <Text style={styles.actionPlanText}>
-            You completed <Text style={styles.highlightText}>80%</Text> of your action plan and your <Text style={styles.highlightText}>acne shifted from 7 → 5</Text> on the scale.
-          </Text>
-
-
-          <View style={styles.hormoneQuestsContainer}>
-
-            <FlatList
-              horizontal
-              data={[
-
-                {
-                  id: 'list2',
-                  title: 'Testosterone',
-                  description: 'Balanced levels support clearer skin by regulating oil production',
-                  progress: 11,
-                  total: 16,
-                  color: '#a29aea',
-                  progessColor: '#A29AEA',
-                  bgColor: 'rgba(162, 154, 234, 0.15)'
-                },
-                {
-                  id: 'list1',
-                  title: 'Progesterone',
-                  description: 'Balanced levels can reduce inflammation and calm breakouts',
-                  progress: 10,
-                  total: 14,
-                  color: '#0188BD',
-                  progessColor: '#CBF0FF',
-                  bgColor: 'rgb(203, 240, 255)'
-                },
-                {
-                  id: 'list3',
-                  title: 'Cortisol',
-                  description: 'Stable levels supports calm, reduces stress-related flare-ups',
-                  progress: 1,
-                  total: 5,
-                  color: '#ffa569',
-                  progessColor: '#FFA569',
-                  bgColor: 'rgb(255, 165, 105)'
-                },
-
-              ]}
-              keyExtractor={(item) => item.id}
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.hormoneQuestsList}
-              ItemSeparatorComponent={() => <View style={styles.hormoneQuestSeparator} />}
-              snapToInterval={responsiveWidth(77.5)}
-              decelerationRate="fast"
-              snapToAlignment="start"
-              renderItem={({ item }) =>
-                <TouchableOpacity
-                  onPress={() => {
-                    navigation.navigate('ChatbotScreen', {
-                      conversationContext: {
-                        context: 'know_body',
-                        initialMessage: `I want to learn about my ${item.title}`,
-                        userResponse: `I want to learn about my ${item.title}`
-                      }
-                    });
-                  }}
-                  activeOpacity={0.8}
-                >
-                  <LinearGradient
-                    colors={getGradientColors(item.bgColor)}
-                    start={{ x: 0.4, y: 0.18 }}
-                    end={{ x: 0.5, y: 1.5 }}
-                    style={styles.hormoneQuest}
-                  >
-                    <View style={styles.hormoneQuestContent}>
-                      <View style={styles.hormoneInfo}>
-                        <Text style={[styles.hormoneTitle, { color: item.color }]}>{item.title}</Text>
-                        <Text style={styles.hormoneDescription}>{item.description}</Text>
-                      </View>
-                      <View style={styles.actionPlanHormoneCharacter}>
-                        {/* Character illustration */}
-                        <Image
-                          source={getCharacterImage(item.title)}
-                          style={styles.actionPlanCharacterImage}
-                          resizeMode="contain"
-                        />
-                      </View>
-                    </View>
-
-                    <View style={styles.progressSection}>
-                      <View style={styles.progressBarContainer}>
-                        <View style={[styles.progressBar, { backgroundColor: item.progessColor, width: `${(item.progress / item.total) * 100}%` }]} />
-                      </View>
-                      <View style={styles.progressInfo}>
-                        <Text style={styles.hormoneProgressText}>{item.progress}/{item.total} actions completed</Text>
-                        <Ionicons name="chevron-forward" size={16} color="#949494" />
-                      </View>
-                    </View>
-                  </LinearGradient>
-                </TouchableOpacity>
-              }
-
-            />
-          </View>
-        </View>
-
-        {renderDivider("What doesn't work for you")}
-
-        <View style={styles.actionItemsContainer}>
-          {renderActionItem('🍞', 'Carb-heavy meals')}
-          {renderActionItem('😰', 'Chronic\nStress')}
-          {renderActionItem('☕️', 'Caffeine')}
-          {renderActionItem('🥛', 'Dairy')}
-
-        </View>
-
-        <Text style={styles.disclaimerText}>* Based on your weekly check-ins</Text>
-
-        {renderCycleDivider('Your Cycle phase predictions')}
-
-        <View style={styles.cycleCard}>
+  const cycleCard = React.useMemo(() => (<View style={styles.cycleCard}>
           <Text style={styles.cycleText}>
-            You are in your <Text style={styles.highlightText}>Luteal phase (Day 15-28)</Text>
+            {data?.cycle?.cycle_info?.phase && actualCycleDay
+              ? `${data.cycle.cycle_info.phase} (Day ${actualCycleDay})`
+              : loading && !data ? 'Loading your cycle estimate…' : 'Cycle phase estimate is not available.'}
           </Text>
 
-          {/* 28-Day Hormone Cycle Chart */}
+          <Text style={styles.disclaimerText}>Illustrative 28-day hormone pattern · not a lab measurement. Your phase estimate uses your saved period information.</Text>
+
 
           <ScrollView
             ref={cycleChartScrollRef}
@@ -856,7 +362,7 @@ const InsightScreen = () => {
           >
             <View style={styles.cyclePhaseChartScrollContent}>
               <View style={styles.chartWithOverlay}>
-                {/* Bar Chart Background */}
+
                 <BarChart
                   data={[
                     {
@@ -909,17 +415,17 @@ const InsightScreen = () => {
                   spacing={0}
                 />
 
-                {/* Today's vertical line - positioned at current cycle day */}
+
                 <View style={[
                   styles.todayVerticalLine,
-                  { left: todayVerticalLineLeft }
+                  { left: todayVerticalLineLeft, display: showCycleMarker ? "flex" : "none" }
                 ]}>
                   <View style={styles.todayLine} />
                 </View>
 
-                {/* Hormone characters at today's intersection points - positioned based on current cycle day */}
-                <View style={styles.chartHormoneCharacters}>
-                  {/* Progesterone character at current cycle day value - positioned at data point intersection */}
+
+                <View style={[styles.chartHormoneCharacters, { display: showCycleMarker ? "flex" : "none" }]}>
+
                   <View style={[styles.chartHormoneCharacter, {
                     left: hormoneCharacterLeft,
                     top: progesteroneTop
@@ -930,7 +436,7 @@ const InsightScreen = () => {
                       resizeMode="contain"
                     />
                   </View>
-                  {/* Estrogen character at current cycle day value - positioned at data point intersection */}
+
                   <View style={[styles.chartHormoneCharacter, {
                     left: hormoneCharacterLeft,
                     top: estrogenTop
@@ -942,7 +448,7 @@ const InsightScreen = () => {
                     />
                   </View>
 
-                  {/* Testosterone character at current cycle day value - positioned at data point intersection */}
+
                   <View style={[styles.chartHormoneCharacter, {
                     left: hormoneCharacterLeft,
                     top: testosteroneTop
@@ -954,550 +460,20 @@ const InsightScreen = () => {
                     />
                   </View>
 
-                  {/* LHCharacterBothHand */}
-                  {/* <View style={[styles.chartHormoneCharacter, {
-                    left: 14 + (20 * 40) + 20 - 21, // Center on day 21 line (42px icon)
-                    top: 200 - (0.6 * 200 / 10) - 21 // center vertically based on new data
-                  }]}>
-                    <Image
-                      source={require('../../assets/images/hormoneBuddy/LHCharacterBothHand.png')}
-                      style={styles.chartCharacterImage}
-                      resizeMode="contain"
-                    />
-                  </View> */}
+
+
 
 
                 </View>
 
-                {/* Line Chart Overlay - Positioned absolutely on top */}
-                <View style={styles.lineChartOverlay}>
-                  {/* <LineChart
-                    data={[
-                      // Progesterone (Blue) - Half-day data points (56 total)
-                      // Day 1
-                      { value: 0.3 }, { value: 0.3 },
-                      // Day 2
-                      { value: 0.3 }, { value: 0.3 },
-                      // Day 3
-                      { value: 0.3 }, { value: 0.3 },
-                      // Day 4
-                      { value: 0.3 }, { value: 0.3 },
-                      // Day 5
-                      { value: 0.3 }, { value: 0.3 },
-                      // Day 6
-                      { value: 0.3 }, { value: 0.3 },
-                      // Day 7
-                      { value: 0.3 }, { value: 0.3 },
-                      // Day 8
-                      { value: 0.3 }, { value: 0.3 },
-                      // Day 9
-                      { value: 0.3 }, { value: 0.3 },
-                      // Day 10
-                      { value: 0.3 }, { value: 0.3 },
-                      // Day 11
-                      { value: 0.3 }, { value: 0.3 },
-                      // Day 12
-                      { value: 0.3 }, { value: 0.3 },
-                      // Day 13
-                      { value: 0.4 }, { value: 0.6 },
-                      // Day 14
-                      { value: 0.8 }, { value: 1.2 },
-                      // Day 15
-                      { value: 1.6 }, { value: 2.4 },
-                      // Day 16
-                      { value: 3.2 }, { value: 4.4 },
-                      // Day 17
-                      { value: 5.1 }, { value: 5.9 },
-                      // Day 18
-                      { value: 6.2 }, { value: 6.6 },
-                      // Day 19
-                      { value: 6.8 }, { value: 7.0 },
-                      // Day 20
-                      { value: 7.1 }, { value: 7.2 },
-                      // Day 21
-                      { value: 7.0 }, { value: 6.8 },
-                      // Day 22
-                      { value: 6.5 }, { value: 6.2 },
-                      // Day 23
-                      { value: 5.8 }, { value: 5.4 },
-                      // Day 24
-                      { value: 5.0 }, { value: 4.6 },
-                      // Day 25
-                      { value: 4.2 }, { value: 3.8 },
-                      // Day 26
-                      { value: 3.4 }, { value: 3.0 },
-                      // Day 27
-                      { value: 2.6 }, { value: 2.2 },
-                      // Day 28
-                      { value: 1.8 }, { value: 1.4 },
-                      // Day 29
-                      { value: 1.0 }, { value: 0.6 },
-                      // Day 30
-                      { value: 0.4 }, { value: 0.3 }
-                    ]}
-                    data2={[
-                      // Estrogen (Pink) - Half-day data points (56 total)
-                      // Day 1
-                      { value: 1.3 }, { value: 1.3 },
-                      // Day 2
-                      { value: 1.3 }, { value: 1.3 },
-                      // Day 3
-                      { value: 1.3 }, { value: 1.3 },
-                      // Day 4
-                      { value: 1.33 }, { value: 1.351 },
-                      // Day 5
-                      { value: 1.4 }, { value: 1.450 },
-                      // Day 6
-                      { value: 1.5 }, { value: 1.550 },
-                      // Day 7
-                      { value: 1.6 }, { value: 1.650 },
-                      // Day 8
-                      { value: 1.7 }, { value: 1.75 },
-                      // Day 9
-                      { value: 1.82 }, { value: 1.89},
-                      // Day 10
-                      { value: 2.1 }, { value: 2.3 },
-                      // Day 11
-                      { value: 2.6 }, { value: 3.0 },
-                      // Day 12
-                      { value: 3.38 }, { value: 4.0 },
-                      // Day 13
-                      { value: 5.5 }, { value: 8.3 },
-                      // Day 14
-                      { value: 8.3 }, { value: 5.5 },
-                      // Day 15
-                      { value: 2.5 }, { value: 2.0 },
-                      // Day 16
-                      { value: 2.75 }, { value: 3.5 },
-                      // Day 17
-                      { value: 4 }, { value: 4.5 },
-                      // Day 18
-                      { value: 4.85 }, { value: 5.15 },
-                      // Day 19
-                      { value: 5.35 }, { value: 5.55},
-                      // Day 20
-                      { value: 5.65 }, { value: 5.6 },
-                      // Day 21
-                      { value: 5.5 }, { value: 5.2 },
-                      // Day 22
-                      { value: 4.9 }, { value: 4.6 },
-                      // Day 23
-                      { value: 4.2 }, { value: 3.85 },
-                      // Day 24
-                      { value: 3.6 }, { value: 3.25 },
-                      // Day 25
-                      { value: 3 }, { value: 2.65 },
-                      // Day 26
-                      { value: 2.25 }, { value: 1.98 },
-                      // Day 27
-                      { value: 1.8 }, { value: 1.7 },
-                      // Day 28
-                      { value: 1.8 }, { value: 2 },
-                      // Day 29
-                      { value: 2.2 }, { value: 2.0 },
-                      // Day 30
-                      { value: 1.6 }, { value: 1.3 }
-                    ]}
-                    data3={[
-                      // Testosterone (Purple) - Half-day data points (56 total)
-                      // Day 1
-                      { value: 0.8 }, { value: 0.8 },
-                      // Day 2
-                      { value: 0.8 }, { value: 0.8 },
-                      // Day 3
-                      { value: 0.8 }, { value: 0.8 },
-                      // Day 4
-                      { value: 0.8 }, { value: 0.8 },
-                      // Day 5
-                      { value: 0.8 }, { value: 0.8 },
-                      // Day 6
-                      { value: 0.8 }, { value: 0.8 },
-                      // Day 7
-                      { value: 0.8 }, { value: 0.8 },
-                      // Day 8
-                      { value: 0.8 }, { value: 0.8 },
-                      // Day 9
-                      { value: 0.8 }, { value: 0.8 },
-                      // Day 10
-                      { value: 0.8 }, { value: 0.8 },
-                      // Day 11
-                      { value: 0.8 }, { value: 0.8 },
-                      // Day 12
-                      { value: 0.8 }, { value: 0.9 },
-                      // Day 13
-                      { value: 1.0 }, { value: 1.2 },
-                      // Day 14
-                      { value: 1.5 }, { value: 2.0 },
-                      // Day 15
-                      { value: 2.5 }, { value: 2.0 },
-                      // Day 16
-                      { value: 1.5 }, { value: 1.2 },
-                      // Day 17
-                      { value: 1.0 }, { value: 0.9 },
-                      // Day 18
-                      { value: 0.8 }, { value: 0.8 },
-                      // Day 19
-                      { value: 0.8 }, { value: 0.8 },
-                      // Day 20
-                      { value: 0.8 }, { value: 0.8 },
-                      // Day 21
-                      { value: 0.8 }, { value: 0.8 },
-                      // Day 22
-                      { value: 0.8 }, { value: 0.8 },
-                      // Day 23
-                      { value: 0.8 }, { value: 0.8 },
-                      // Day 24
-                      { value: 0.8 }, { value: 0.8 },
-                      // Day 25
-                      { value: 0.8 }, { value: 0.8 },
-                      // Day 26
-                      { value: 0.8 }, { value: 0.8 },
-                      // Day 27
-                      { value: 0.8 }, { value: 0.8 },
-                      // Day 28
-                      { value: 0.8 }, { value: 0.8 },
-                      // Day 29
-                      { value: 0.8 }, { value: 0.8 },
-                      // Day 30
-                      { value: 0.8 }, { value: 0.8 }
-                    ]}
-                    data4={[
-                      // LH (Black) - Half-day data points (56 total)
-                      // Day 1
-                      { value: 1.1 }, { value: 1.1 },
-                      // Day 2
-                      { value: 1.1 }, { value: 1.1 },
-                      // Day 3
-                      { value: 1.1 }, { value: 1.1 },
-                      // Day 4
-                      { value: 1.1 }, { value: 1.1 },
-                      // Day 5
-                      { value: 1.1 }, { value: 1.1 },
-                      // Day 6
-                      { value: 1.1 }, { value: 1.1 },
-                      // Day 7
-                      { value: 1.1 }, { value: 1.1 },
-                      // Day 8
-                      { value: 1.1 }, { value: 1.1 },
-                      // Day 9
-                      { value: 1.1 }, { value: 1.1 },
-                      // Day 10
-                      { value: 1.1 }, { value: 1.1 },
-                      // Day 11
-                      { value: 1.1 }, { value: 1.1 },
-                      // Day 12
-                      { value: 1.1 }, { value: 1.2 },
-                      // Day 13
-                      { value: 1.3 }, { value: 1.8 },
-                      // Day 14
-                      { value: 2.5 }, { value: 5.0 },
-                      // Day 15
-                      { value: 7.5 }, { value: 4.0 },
-                      // Day 16
-                      { value: 2.5 }, { value: 1.8 },
-                      // Day 17
-                      { value: 1.5 }, { value: 1.2 },
-                      // Day 18
-                      { value: 1.1 }, { value: 1.1 },
-                      // Day 19
-                      { value: 1.1 }, { value: 1.1 },
-                      // Day 20
-                      { value: 1.1 }, { value: 1.1 },
-                      // Day 21
-                      { value: 1.1 }, { value: 1.1 },
-                      // Day 22
-                      { value: 1.1 }, { value: 1.1 },
-                      // Day 23
-                      { value: 1.1 }, { value: 1.1 },
-                      // Day 24
-                      { value: 1.1 }, { value: 1.1 },
-                      // Day 25
-                      { value: 1.1 }, { value: 1.1 },
-                      // Day 26
-                      { value: 1.1 }, { value: 1.1 },
-                      // Day 27
-                      { value: 1.1 }, { value: 1.1 },
-                      // Day 28
-                      { value: 1.1 }, { value: 1.1 },
-                      // Day 29
-                      { value: 1.1 }, { value: 1.1 },
-                      // Day 30
-                      { value: 1.1 }, { value: 1.1 }
-                    ]}
 
-                    color1="#0188BD"  // Progesterone (Blue)
-                    color2="#FF69B4"  // Estrogen (Pink) 
-                    color3="#9370DB"  // Testosterone (Purple)
-                    color4="#FFC0C0"  // LH (Black)
-                    curved
-                    thickness={2.5}
-                    hideDataPoints={true}
-                    showVerticalLines={false}
-                    yAxisThickness={0}
-                    xAxisThickness={0}
-                    hideRules
-                    height={200}
-                    maxValue={10}
-                    spacing={20}
-                    adjustToWidth={true}
-                    isAnimated
-                    initialSpacing={0}
-                    animationDuration={900}
-                    hideYAxisText
-                  /> */}
+                <View style={styles.lineChartOverlay}>
+
                   <LineChart
-                    data={[
-                      // Progesterone (Blue) - Stays flat until after ovulation, then rises smoothly
-                      // Day 1
-                      { value: 0.3 }, { value: 0.3 },
-                      // Day 2
-                      { value: 0.3 }, { value: 0.3 },
-                      // Day 3
-                      { value: 0.3 }, { value: 0.3 },
-                      // Day 4
-                      { value: 0.3 }, { value: 0.3 },
-                      // Day 5
-                      { value: 0.3 }, { value: 0.3 },
-                      // Day 6
-                      { value: 0.3 }, { value: 0.3 },
-                      // Day 7
-                      { value: 0.3 }, { value: 0.3 },
-                      // Day 8
-                      { value: 0.3 }, { value: 0.3 },
-                      // Day 9
-                      { value: 0.3 }, { value: 0.3 },
-                      // Day 10
-                      { value: 0.3 }, { value: 0.3 },
-                      // Day 11
-                      { value: 0.3 }, { value: 0.3 },
-                      // Day 12
-                      { value: 0.3 }, { value: 0.3 },
-                      // Day 13
-                      { value: 0.3 }, { value: 0.3 },
-                      // Day 14
-                      { value: 0.4 }, { value: 0.6 },
-                      // Day 15
-                      { value: 1.0 }, { value: 1.6 },
-                      // Day 16
-                      { value: 2.4 }, { value: 3.4 },
-                      // Day 17
-                      { value: 4.5 }, { value: 5.5 },
-                      // Day 18
-                      { value: 6.3 }, { value: 6.9 },
-                      // Day 19
-                      { value: 7.3 }, { value: 7.5 },
-                      // Day 20
-                      { value: 7.6 }, { value: 7.6 },
-                      // Day 21
-                      { value: 7.5 }, { value: 7.3 },
-                      // Day 22
-                      { value: 7.0 }, { value: 6.6 },
-                      // Day 23
-                      { value: 6.1 }, { value: 5.5 },
-                      // Day 24
-                      { value: 4.9 }, { value: 4.3 },
-                      // Day 25
-                      { value: 3.7 }, { value: 3.1 },
-                      // Day 26
-                      { value: 2.6 }, { value: 2.1 },
-                      // Day 27
-                      { value: 1.7 }, { value: 1.3 },
-                      // Day 28
-                      { value: 1.0 }, { value: 0.7 },
-                      // Day 29
-                      { value: 0.5 }, { value: 0.4 },
-                      // Day 30
-                      { value: 0.3 }, { value: 0.3 }
-                    ]}
-                    data2={[
-                      // Estrogen (Pink) - Keep your updated values
-                      // Day 1
-                      { value: 1.3 }, { value: 1.3 },
-                      // Day 2
-                      { value: 1.3 }, { value: 1.3 },
-                      // Day 3
-                      { value: 1.3 }, { value: 1.3 },
-                      // Day 4
-                      { value: 1.33 }, { value: 1.351 },
-                      // Day 5
-                      { value: 1.4 }, { value: 1.450 },
-                      // Day 6
-                      { value: 1.5 }, { value: 1.550 },
-                      // Day 7
-                      { value: 1.6 }, { value: 1.650 },
-                      // Day 8
-                      { value: 1.7 }, { value: 1.75 },
-                      // Day 9
-                      { value: 1.82 }, { value: 1.95 },
-                      // Day 10
-                      { value: 2.1 }, { value: 2.3 },
-                      // Day 11
-                      { value: 2.5 }, { value: 2.8 },
-                      // Day 12
-                      { value: 3.3 }, { value: 4.10 },
-                      // Day 13
-                      { value: 5.5 }, { value: 8.3 },
-                      // Day 14
-                      { value: 8.3 }, { value: 5.5 },
-                      // Day 15
-                      { value: 2.65 }, { value: 1.9 },
-                      // Day 16
-                      { value: 2.5 }, { value: 3.25 },
-                      // Day 17
-                      { value: 3.9 }, { value: 4.5 },
-                      // Day 18
-                      { value: 4.95 }, { value: 5.28 },
-                      // Day 19
-                      { value: 5.55 }, { value: 5.68 },
-                      // Day 20
-                      { value: 5.75 }, { value: 5.7 },
-                      // Day 21
-                      { value: 5.53 }, { value: 5.28 },
-                      // Day 22
-                      { value: 4.96 }, { value: 4.58 },
-                      // Day 23
-                      { value: 4.25 }, { value: 3.85 },
-                      // Day 24
-                      { value: 3.5 }, { value: 3.15 },
-                      // Day 25
-                      { value: 2.85 }, { value: 2.55 },
-                      // Day 26
-                      { value: 2.25 }, { value: 1.98 },
-                      // Day 27
-                      { value: 1.8 }, { value: 1.7 },
-                      // Day 28
-                      { value: 1.8 }, { value: 2 },
-                      // Day 29
-                      { value: 2.2 }, { value: 2.0 },
-                      // Day 30
-                      { value: 1.6 }, { value: 1.3 }
-                    ]}
-                    data3={[
-                      // Testosterone (Purple) - Flat line with tiny peak at ovulation only
-                      // Day 1
-                      { value: 0.8 }, { value: 0.8 },
-                      // Day 2
-                      { value: 0.8 }, { value: 0.8 },
-                      // Day 3
-                      { value: 0.8 }, { value: 0.8 },
-                      // Day 4
-                      { value: 0.8 }, { value: 0.8 },
-                      // Day 5
-                      { value: 0.8 }, { value: 0.8 },
-                      // Day 6
-                      { value: 0.8 }, { value: 0.8 },
-                      // Day 7
-                      { value: 0.8 }, { value: 0.8 },
-                      // Day 8
-                      { value: 0.8 }, { value: 0.8 },
-                      // Day 9
-                      { value: 0.8 }, { value: 0.8 },
-                      // Day 10
-                      { value: 0.8 }, { value: 0.8 },
-                      // Day 11
-                      { value: 0.8 }, { value: 0.8 },
-                      // Day 12
-                      { value: 0.8 }, { value: 0.85 },
-                      // Day 13
-                      { value: 1.105 }, { value: 1.805 },
-                      // Day 14
-                      { value: 2.41 }, { value: 2.35 },
-                      // Day 15
-                      { value: 1.66 }, { value: 1.09 },
-                      // Day 16
-                      { value: 0.85 }, { value: 0.8 },
-                      // Day 17
-                      { value: 0.8 }, { value: 0.8 },
-                      // Day 18
-                      { value: 0.8 }, { value: 0.8 },
-                      // Day 19
-                      { value: 0.8 }, { value: 0.8 },
-                      // Day 20
-                      { value: 0.8 }, { value: 0.8 },
-                      // Day 21
-                      { value: 0.8 }, { value: 0.8 },
-                      // Day 22
-                      { value: 0.8 }, { value: 0.8 },
-                      // Day 23
-                      { value: 0.8 }, { value: 0.8 },
-                      // Day 24
-                      { value: 0.8 }, { value: 0.8 },
-                      // Day 25
-                      { value: 0.8 }, { value: 0.8 },
-                      // Day 26
-                      { value: 0.8 }, { value: 0.8 },
-                      // Day 27
-                      { value: 0.8 }, { value: 0.8 },
-                      // Day 28
-                      { value: 0.8 }, { value: 0.8 },
-                      // Day 29
-                      { value: 0.8 }, { value: 0.8 },
-                      // Day 30
-                      { value: 0.8 }, { value: 0.8 }
-                    ]}
-                    data4={[
-                      // LH (Black) - Flat with very sharp, narrow peak at ovulation
-                      // Day 1
-                      { value: 1 }, { value: 1 },
-                      // Day 2
-                      { value: 1 }, { value: 1 },
-                      // Day 3
-                      { value: 1 }, { value: 1 },
-                      // Day 4
-                      { value: 1 }, { value: 1 },
-                      // Day 5
-                      { value: 1 }, { value: 1 },
-                      // Day 6
-                      { value: 1 }, { value: 1 },
-                      // Day 7
-                      { value: 1 }, { value: 1 },
-                      // Day 8
-                      { value: 1 }, { value: 1 },
-                      // Day 9
-                      { value: 1 }, { value: 1 },
-                      // Day 10
-                      { value: 1 }, { value: 1 },
-                      // Day 11
-                      { value: 1 }, { value: 1 },
-                      // Day 12
-                      { value: 1.03 }, { value: 1.1 },
-                      // Day 13
-                      { value: 1.5 }, { value: 2.98 },
-                      // Day 14
-                      { value: 7.65 }, { value: 7.5 },
-                      // Day 15
-                      { value: 2.47 }, { value: 1.2 },
-                      // Day 16
-                      { value: 1 }, { value: 1 },
-                      // Day 17
-                      { value: 1 }, { value: 1 },
-                      // Day 18
-                      { value: 1 }, { value: 1 },
-                      // Day 19
-                      { value: 1 }, { value: 1 },
-                      // Day 20
-                      { value: 1 }, { value: 1 },
-                      // Day 21
-                      { value: 1 }, { value: 1 },
-                      // Day 22
-                      { value: 1 }, { value: 1 },
-                      // Day 23
-                      { value: 1 }, { value: 1 },
-                      // Day 24
-                      { value: 1 }, { value: 1 },
-                      // Day 25
-                      { value: 1 }, { value: 1 },
-                      // Day 26
-                      { value: 1 }, { value: 1 },
-                      // Day 27
-                      { value: 1 }, { value: 1 },
-                      // Day 28
-                      { value: 1 }, { value: 1 },
-                      // Day 29
-                      { value: 1 }, { value: 1 },
-                      // Day 30
-                      { value: 1 }, { value: 1 }
-                    ]}
+                    data={EDUCATIONAL_CYCLE_DATA.progesterone}
+                    data2={EDUCATIONAL_CYCLE_DATA.estrogen}
+                    data3={EDUCATIONAL_CYCLE_DATA.testosterone}
+                    data4={EDUCATIONAL_CYCLE_DATA.lh}
 
                     // data4={[
                     //   // LH (Black) - Smooth transitions with sharp but natural peak at ovulation
@@ -1564,7 +540,7 @@ const InsightScreen = () => {
                     // ]}
 
                     color1="#0188BD"  // Progesterone (Blue)
-                    color2="#FF69B4"  // Estrogen (Pink) 
+                    color2="#FF69B4"  // Estrogen (Pink)
                     color3="#9370DB"  // Testosterone (Purple)
                     color4="#FFC0C0"  // LH (Black)
                     curved
@@ -1586,63 +562,162 @@ const InsightScreen = () => {
                 </View>
               </View>
 
-              {/* Day scale below - scrolls with chart */}
+
               <View style={styles.dayScaleContainer}>
-                {Array.from({ length: 28 }, (_, i) => (
+                {Array.from({ length: ILLUSTRATIVE_CYCLE_DAYS }, (_, i) => (
                   <View key={i} style={styles.dayScaleLine} />
                 ))}
               </View>
 
-              {/* Date label for current cycle day */}
+
               <View style={[styles.todayDateLabel, {
-                left: todayDateLabelLeft
+                left: todayDateLabelLeft, display: showCycleMarker ? "flex" : "none"
               }]}>
                 <Text style={styles.todayDateText}>{todayLabel}</Text>
               </View>
             </View>
           </ScrollView>
 
+        </View>), [data?.cycle, actualCycleDay, showCycleMarker, todayLabel, todayVerticalLineLeft, hormoneCharacterLeft, progesteroneTop, estrogenTop, testosteroneTop, todayDateLabelLeft, loading && !data]);
+
+  return (
+    <SafeAreaView style={styles.container}>
+      <ScrollView ref={pageScrollRef} style={styles.scrollView} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}
+        refreshControl={<RefreshControl refreshing={loading && !!data} onRefresh={() => setReloadKey(value => value + 1)} tintColor="#C17EC9" colors={['#C17EC9']} />}>
+        <View style={styles.header}>
+          <Text style={styles.headerTitle}>Insights on top concerns</Text>
         </View>
 
-        {renderDivider('What this means for your concern?')}
+        <View style={styles.titleSection}>
+          {renderPrevButton()}
+          <TouchableOpacity style={styles.concernSelector} onPress={() => setShowConcernModal(true)} accessibilityRole="button" accessibilityLabel="Choose concern to view"><Text style={styles.mainTitle} numberOfLines={2}>{selectedConcern || "Your concern"}</Text></TouchableOpacity>
+          {renderNextButton()}
+        </View>
+
+        {renderMonthSelector()}
+
+        <Text style={styles.snapshotText}>{loading && data ? 'Updating your records…' : data
+          ? `Updated ${new Date(data.loadedAt).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : ''}</Text>
+
+        {renderProgressChart()}
+
+        {loadError && <TouchableOpacity accessibilityRole="button" accessibilityLabel="Retry loading insights" onPress={() => setReloadKey(value => value + 1)}><Text style={styles.progressText}>{loadError} Tap to retry.</Text></TouchableOpacity>}
+        {!!data?.failedSections.length && !loadError && <TouchableOpacity accessibilityRole="button" accessibilityLabel="Retry unavailable insight records" onPress={() => setReloadKey(value => value + 1)}><Text style={styles.disclaimerText}>Some records could not be loaded. Tap to retry.</Text></TouchableOpacity>}
+        {renderDivider('Your daily hormone quests')}
+
+
+
+        <View style={styles.actionPlanCard}>
+          <Text style={styles.actionPlanText}>
+            {data?.assignments ? (data.assignments.total_assignments > 0
+              ? `You completed ${data.assignments.completed_assignments} of ${data.assignments.total_assignments} actions for ${parseCalendarDate(data.assignments.date)!.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}.`
+              : 'No action plan recorded for this date.') : loading && !data ? 'Loading your plan records…' : 'Your daily action records are not available.'}
+          </Text>
+          <Text style={styles.disclaimerText}>Daily plan · all concerns</Text>
+
+
+          <View style={styles.hormoneQuestsContainer}>
+
+            <FlatList
+              horizontal
+              data={quests}
+              keyExtractor={(item) => item.id}
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.hormoneQuestsList}
+              ItemSeparatorComponent={() => <View style={styles.hormoneQuestSeparator} />}
+              snapToInterval={responsiveWidth(77.5)}
+              decelerationRate="fast"
+              snapToAlignment="start"
+              renderItem={({ item }) =>
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  accessibilityLabel={`Learn about ${item.title}, ${item.progress} of ${item.total} assigned actions completed`}
+                  onPress={() => {
+                    navigation.navigate('ChatbotScreen', {
+                      conversationContext: {
+                        context: 'know_body',
+                        initialMessage: `I want to learn about my ${item.title}`,
+                        userResponse: `I want to learn about my ${item.title}`
+                      }
+                    });
+                  }}
+                  activeOpacity={0.8}
+                >
+                  <LinearGradient
+                    colors={getGradientColors(item.bgColor)}
+                    start={{ x: 0.4, y: 0.18 }}
+                    end={{ x: 0.5, y: 1.5 }}
+                    style={styles.hormoneQuest}
+                  >
+                    <View style={styles.hormoneQuestContent}>
+                      <View style={styles.hormoneInfo}>
+                        <Text style={[styles.hormoneTitle, { color: item.color }]}>{item.title}</Text>
+                        <Text style={styles.hormoneDescription}>{item.description}</Text>
+                      </View>
+                      <View style={styles.actionPlanHormoneCharacter}>
+
+                        <Image
+                          source={getCharacterImage(item.title)}
+                          style={styles.actionPlanCharacterImage}
+                          resizeMode="contain"
+                        />
+                      </View>
+                    </View>
+
+                    <View style={styles.progressSection}>
+                      <View style={styles.progressBarContainer}>
+                        <View style={[styles.progressBar, { backgroundColor: item.progessColor, width: `${(item.progress / item.total) * 100}%` }]} />
+                      </View>
+                      <View style={styles.progressInfo}>
+                        <Text style={styles.hormoneProgressText}>{item.progress}/{item.total} actions completed</Text>
+                        <Ionicons name="chevron-forward" size={16} color="#949494" />
+                      </View>
+                    </View>
+                  </LinearGradient>
+                </TouchableOpacity>
+              }
+
+            />
+          </View>
+        </View>
+
+        {renderDivider('What you noticed')}
+
+        <View style={styles.factorHistory}>
+          <Text style={styles.factorScope}>{selectedConcern || 'Your concern'} · {monthLabel(selectedMonth)}</Text>
+          {loading && !data ? <Text style={styles.disclaimerText}>Loading your check-in observations…</Text>
+            : data?.trends === null || !data ? <Text style={styles.disclaimerText}>Your check-in observations could not be loaded.</Text>
+            : !factorHistory.detailsAvailable ? <Text style={styles.disclaimerText}>Detailed factor history is not available for these check-ins yet.</Text>
+            : factorHistory.mentions.length ? factorHistory.mentions.map(factor => <View key={factor.key} style={styles.factorRow}>
+              <View style={[styles.factorDot, { backgroundColor: factor.helpful && factor.difficult ? '#A29AEA' : factor.helpful ? '#84BD98' : '#D482B9' }]} />
+              <View style={styles.factorCopy}>
+                <Text style={styles.factorLabel}>{factor.label}</Text>
+                {!!factor.helpful && <Text style={styles.factorCount}>Reported as helpful in {factor.helpful} check-in{factor.helpful === 1 ? '' : 's'}</Text>}
+                {!!factor.difficult && <Text style={styles.factorCount}>Reported as difficult in {factor.difficult} check-in{factor.difficult === 1 ? '' : 's'}</Text>}
+              </View>
+            </View>) : <Text style={styles.disclaimerText}>No factors recorded for this concern in {monthLabel(selectedMonth)}.</Text>}
+        </View>
+        <Text style={styles.disclaimerText}>Reported alongside your check-ins; these records do not establish cause.</Text>
+
+        {renderCycleDivider('Your cycle phase estimate')}
+
+        {cycleCard}
+
+        {renderDivider('Your records at a glance')}
 
         <View style={styles.concernCard}>
           <View style={styles.concernHeader}>
             <View style={styles.concernDot} />
-            <Text style={styles.concernTitle}>Acne can potentially worsen</Text>
+            <Text style={styles.concernTitle}>From your saved activity</Text>
           </View>
 
-          {/* Concern slider */}
+
           <FlatList
             horizontal
             data={[
-              {
-                id: 'c1',
-                title: 'Lower calming support',
-                description: 'less skin-calming effect, so acne can worsen',
-                color: '#FF87B4',
-                arrow: '↓',
-                bgColor: 'rgb(251, 144, 187)',
-                image: Images.EstrogenBothHand,
-              },
-              {
-                id: 'c2',
-                title: 'Oil production shifts',
-                description: 'Oil and inflammation can rise; watch pores',
-                color: '#0E8FC1',
-                arrow: '↑↓',
-                bgColor: 'rgb(203, 240, 255)',
-                image: Images.ProgesteroneBothHand,
-              },
-              {
-                id: 'c3',
-                title: 'Inflammation risk',
-                description: 'Skin may get reactive; keep routine gentle',
-                color: '#FFA569',
-                arrow: '↑',
-                bgColor: 'rgb(255, 165, 105)',
-                image: Images.CortisolBothHand,
-              },
+              { id: 'c1', label: 'Latest rating', value: ratings.length ? `${ratings[ratings.length - 1].severity}/9` : '—', description: `${selectedConcern || 'Concern'} · ${monthLabel(selectedMonth)}`, color: '#C76B96', bgColor: '#FB90BB', image: Images.EstrogenBothHand },
+              { id: 'c2', label: 'Actions completed', value: data?.summary ? String(data.summary.total_completed) : '—', description: 'Across your recorded plans', color: '#0E8FC1', bgColor: '#CBF0FF', image: Images.ProgesteroneBothHand },
+              { id: 'c3', label: 'Current streak', value: data?.summary ? `${data.summary.current_streak} ${data.summary.current_streak === 1 ? 'day' : 'days'}` : '—', description: data?.summary ? `Best streak: ${data.summary.longest_streak} ${data.summary.longest_streak === 1 ? 'day' : 'days'}` : 'Streak record unavailable', color: '#B27B53', bgColor: '#FFA569', image: Images.CortisolBothHand },
             ]}
             keyExtractor={(item) => item.id}
             showsHorizontalScrollIndicator={false}
@@ -1660,37 +735,29 @@ const InsightScreen = () => {
               >
                 <View style={styles.concernSlideHeader}>
                   <Image source={item.image} style={styles.concernSlideImage} resizeMode="contain" />
-                  <Ionicons
-                    name={item.arrow === '↓' ? 'arrow-down' : item.arrow === '↑' ? 'arrow-up' : 'swap-vertical'}
-                    size={35}
-                    color={item.color}
-                    style={styles.concernSlideArrowIcon}
-                  />
+                  <Text style={[styles.recordValue, { color: item.color }]}>{item.value}</Text>
                 </View>
+                <Text style={styles.recordLabel}>{item.label}</Text>
                 <Text style={styles.concernSlideDescription}>{item.description}</Text>
               </LinearGradient>
             )}
           />
         </View>
 
-        {renderDivider('Also, watch out for')}
+        {renderDivider('Other recorded concerns')}
 
         <View style={styles.watchOutContainer}>
           <FlatList
             horizontal
             showsHorizontalScrollIndicator={false}
-            data={[
-              { id: 'w1', emoji: '🎈', label: 'Bloating' },
-              { id: 'w2', emoji: '🤕', label: 'Headaches/\nMigranes' },
-              { id: 'w3', emoji: '😴️', label: 'Low energy' },
-              { id: 'w4', emoji: '🍽️', label: 'Digestion issues' },
-              { id: 'w5', emoji: '🍫️', label: 'Cravings' },
-            ]}
+            data={concerns.filter(value => concernKey(value) !== concernKey(selectedConcern)).map(value => ({ id: value, emoji: '📝', label: value }))}
+            ListEmptyComponent={<Text style={styles.disclaimerText}>No other concerns recorded.</Text>}
             keyExtractor={(item) => item.id}
             renderItem={({ item }) => (
-              <View style={{ marginRight: responsiveWidth(4) }}>
+              <TouchableOpacity style={{ marginRight: responsiveWidth(4) }} accessibilityRole="button" accessibilityLabel={`View ${item.label} history`}
+                onPress={() => { setSelectedConcern(item.label); pageScrollRef.current?.scrollTo({ y: 0, animated: true }); }}>
                 {renderActionItem(item.emoji, item.label)}
-              </View>
+              </TouchableOpacity>
             )}
             contentContainerStyle={{
               paddingLeft: 0,
@@ -1700,46 +767,56 @@ const InsightScreen = () => {
         </View>
       </ScrollView>
 
-      {/* Concern Change Modal */}
-      <Modal
-        visible={showConcernModal}
-        transparent={true}
-        animationType="fade"
-        onRequestClose={() => setShowConcernModal(false)}
-      >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>Focus on Your Top Concern</Text>
-            <Text style={styles.modalMessage}>
-              Let's work towards your top concern for 1-2 weeks consistently, then we'll gradually focus on your secondary concerns.
-            </Text>
-            <View style={styles.modalButtons}>
-              <TouchableOpacity
-                style={styles.modalButtonPrimary}
-                onPress={() => setShowConcernModal(false)}
-              >
-                <Text style={styles.modalButtonPrimaryText}>Sounds good</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.modalButtonSecondary}
-                onPress={() => {
-                  setShowConcernModal(false);
-                  // TODO: Navigate to secondary concerns or enable switching
-                }}
-              >
-                <Text style={styles.modalButtonSecondaryText}>
-                  I want to improve secondary concerns too
-                </Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
+      <Modal visible={showConcernModal} transparent animationType="fade" onRequestClose={() => setShowConcernModal(false)}>
+        <View style={styles.modalOverlay}><View style={styles.modalContent}>
+          <Text style={styles.modalTitle}>Choose a concern to view</Text>
+          <Text style={styles.modalMessage}>View the check-in history recorded for each concern.</Text>
+          <ScrollView style={styles.filterList} contentContainerStyle={styles.filterListContent}>
+            {concerns.map(concern => <TouchableOpacity key={concern} style={[styles.filterOption, concernKey(concern) === concernKey(selectedConcern) && styles.filterOptionSelected]}
+              accessibilityRole="radio" accessibilityLabel={concern} accessibilityState={{ checked: concernKey(concern) === concernKey(selectedConcern) }}
+              onPress={() => { setSelectedConcern(concern); setShowConcernModal(false); }}>
+              <Text style={styles.filterOptionText}>{concern}</Text>
+              <Ionicons name={concernKey(concern) === concernKey(selectedConcern) ? 'checkmark-circle' : 'ellipse-outline'} size={20} color={concernKey(concern) === concernKey(selectedConcern) ? '#8A64B5' : '#C8C3CF'} />
+            </TouchableOpacity>)}
+          </ScrollView>
+          <TouchableOpacity style={styles.modalButtonPrimary} accessibilityRole="button" onPress={() => setShowConcernModal(false)}><Text style={styles.modalButtonPrimaryText}>Done</Text></TouchableOpacity>
+        </View></View>
+      </Modal>
+      <Modal visible={showMonthModal} transparent animationType="fade" onRequestClose={() => setShowMonthModal(false)}>
+        <View style={styles.modalOverlay}><View style={styles.modalContent}>
+          <Text style={styles.modalTitle}>Choose a month</Text>
+          <ScrollView style={styles.filterList} contentContainerStyle={styles.filterListContent}>
+            {months.map(month => <TouchableOpacity key={month} style={[styles.filterOption, month === selectedMonth && styles.filterOptionSelected]}
+              accessibilityRole="radio" accessibilityLabel={monthLabel(month)} accessibilityState={{ checked: month === selectedMonth }}
+              onPress={() => { monthChosenRef.current = true; setSelectedMonth(month); setShowMonthModal(false); }}>
+              <Text style={styles.filterOptionText}>{monthLabel(month)}</Text>
+              <Ionicons name={month === selectedMonth ? 'checkmark-circle' : 'ellipse-outline'} size={20} color={month === selectedMonth ? '#8A64B5' : '#C8C3CF'} />
+            </TouchableOpacity>)}
+          </ScrollView>
+          <TouchableOpacity style={styles.modalButtonPrimary} accessibilityRole="button" onPress={() => setShowMonthModal(false)}><Text style={styles.modalButtonPrimaryText}>Done</Text></TouchableOpacity>
+        </View></View>
       </Modal>
     </SafeAreaView>
   );
 };
 
 const styles = StyleSheet.create({
+  recordValue: { flex: 1, fontFamily: 'NotoSerif600', fontSize: moderateScale(23), textAlign: 'center' },
+  recordLabel: { fontFamily: 'Inter500', fontSize: 12, lineHeight: 18, color: '#504557', textAlign: 'center', marginBottom: 8 },
+  concernSelector: { flex: 1, paddingHorizontal: scale(8), minHeight: 44, justifyContent: 'center' },
+  filterList: { width: '100%', maxHeight: verticalScale(300), marginBottom: verticalScale(16) },
+  filterListContent: { gap: verticalScale(8) },
+  filterOption: { minHeight: 48, paddingVertical: verticalScale(12), paddingHorizontal: scale(14), borderRadius: 14, backgroundColor: '#FAF9FC', borderWidth: 1, borderColor: '#F0EDF4', flexDirection: 'row', alignItems: 'center', gap: 12 },
+  filterOptionSelected: { backgroundColor: '#F1EBFA', borderColor: '#D9C8EA' },
+  filterOptionText: { flex: 1, color: '#51485F', fontFamily: 'Inter500', fontSize: 14, lineHeight: 21 },
+  snapshotText: { color: '#949494', fontFamily: 'Inter400', fontSize: 10, textAlign: 'right', marginHorizontal: responsiveWidth(5), marginBottom: verticalScale(10) },
+  factorHistory: { marginHorizontal: responsiveWidth(5), paddingHorizontal: scale(12), paddingVertical: verticalScale(12) },
+  factorScope: { color: '#949494', fontFamily: 'Inter400', fontSize: 11, marginBottom: verticalScale(12) },
+  factorRow: { flexDirection: 'row', paddingVertical: verticalScale(10), alignItems: 'flex-start' },
+  factorDot: { width: 8, height: 8, borderRadius: 4, marginTop: 5, marginRight: 12 },
+  factorCopy: { flex: 1 },
+  factorLabel: { color: '#404040', fontFamily: 'Inter500', fontSize: 14, lineHeight: 20 },
+  factorCount: { color: '#6F6F6F', fontFamily: 'Inter400', fontSize: 11, lineHeight: 17, marginTop: 3 },
   container: {
     flex: 1,
     backgroundColor: '#ffffff',
@@ -1797,7 +874,7 @@ const styles = StyleSheet.create({
   },
   monthText: {
     fontSize: moderateScale(12, 1.5),
-    fontFamily: FONTS['Inter-Regular'],
+
     fontFamily: 'Inter400',
     color: '#000000',
     lineHeight: moderateScale(15, 1.5), // 125% of 12px
@@ -2010,7 +1087,7 @@ const styles = StyleSheet.create({
   },
   hormoneInfo: {
     flex: 1,
-    marginRight: scale(3),
+    marginRight: scale(12),
   },
   hormoneTitle: {
     fontSize: moderateScale(14, 1.5),
@@ -2024,7 +1101,8 @@ const styles = StyleSheet.create({
     marginBottom: responsiveHeight(1),
   },
   hormoneDescription: {
-    fontSize: moderateScale(12, 1.5),
+    fontSize: moderateScale(11, 1),
+    lineHeight: moderateScale(17, 1),
     fontFamily: FONTS['Inter-Regular'],
     color: '#6F6F6F',
   },
@@ -2086,7 +1164,9 @@ const styles = StyleSheet.create({
     fontFamily: FONTS['Inter-Regular'],
     color: '#949494',
     textAlign: 'center',
-    marginVertical: scale(20),
+    marginVertical: scale(12),
+    paddingHorizontal: scale(12),
+    lineHeight: moderateScale(16, 1),
   },
   cycleCard: {
     backgroundColor: '#ffffff',
@@ -2338,7 +1418,7 @@ const styles = StyleSheet.create({
   },
   modalTitle: {
     fontSize: moderateScale(18),
-    fontFamily: 'Inter600',
+
     color: '#333',
     textAlign: 'center',
     marginBottom: verticalScale(12),
@@ -2366,7 +1446,7 @@ const styles = StyleSheet.create({
   modalButtonPrimaryText: {
     color: '#FFFFFF',
     fontSize: moderateScale(16),
-    fontFamily: 'Inter600',
+
     fontFamily: FONTS['Inter-SemiBold'],
   },
   modalButtonSecondary: {
@@ -2379,7 +1459,7 @@ const styles = StyleSheet.create({
   modalButtonSecondaryText: {
     color: '#666',
     fontSize: moderateScale(14),
-    fontFamily: 'Inter500',
+
     textAlign: 'center',
     fontFamily: FONTS['Inter-Medium'],
   },

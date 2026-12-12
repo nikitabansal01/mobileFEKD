@@ -18,7 +18,7 @@ import Svg, { Defs, Path, Stop, LinearGradient as SvgLinearGradient } from 'reac
 
 // ====== Type imports ======
 import { moderateScale, scale, verticalScale } from 'react-native-size-matters';
-import { Assignment } from '../services/homeService';
+import { Assignment } from './services/homeService';
 type AssignmentsMap = Record<string, Assignment[]>;
 
 // ====== Time slot icon mapping ======

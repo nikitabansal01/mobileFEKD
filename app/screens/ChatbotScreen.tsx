@@ -265,7 +265,7 @@ function BotMessage({
   if (!text || !text.trim()) return null;
   return (
     <View style={styles.botMessageContainer}>
-      <View style={styles.botMessageBubble}>
+      <View style={styles.botMessageBubble} accessible accessibilityRole="text" accessibilityLabel={text}>
         <GradientText style={styles.botMessageText}>{text}</GradientText>
       </View>
     </View>
@@ -285,7 +285,7 @@ function BotThinkingMessage({ label = "Thinking" }: { label?: string }) {
   // Use fixed-width container to prevent bubble resizing when dots change
   return (
     <View style={styles.botMessageContainer}>
-      <View style={[styles.botMessageBubble, { minWidth: scale(100) }]}>
+      <View style={[styles.botMessageBubble, { minWidth: scale(100) }]} accessible accessibilityRole="text" accessibilityLabel={label}>
         <GradientText style={styles.botMessageText}>{`${label}${dots}`}</GradientText>
       </View>
     </View>
@@ -315,6 +315,8 @@ function ChoiceButton({
   if (!option.text || !option.text.trim()) return null;
   return (
     <TouchableOpacity
+      accessibilityRole="button"
+      accessibilityState={{ selected: isSelected }}
       style={[
         styles.choiceButton,
         isSelected && styles.choiceButtonSelected
@@ -2288,6 +2290,8 @@ export default function Chatbot({ onBackToHome, route }: ChatbotProps & { route?
                         {action ? (
                           <TouchableOpacity
                             activeOpacity={0.85}
+                            accessibilityRole="button"
+                            disabled={isLoadingCheckin}
                             onPress={() => handleUiBlockAction(block, action)}
                             style={styles.uiBlockCardActionBtn}
                           >
@@ -2314,6 +2318,8 @@ export default function Chatbot({ onBackToHome, route }: ChatbotProps & { route?
                         <TouchableOpacity
                           key={action.id}
                           activeOpacity={0.85}
+                          accessibilityRole="button"
+                          disabled={isLoadingCheckin}
                           onPress={() => handleUiBlockAction(block, action)}
                           style={[styles.uiBlockActionBtn, !isPrimary && styles.uiBlockActionBtnSecondary]}
                         >
@@ -2499,6 +2505,8 @@ export default function Chatbot({ onBackToHome, route }: ChatbotProps & { route?
                     {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((num) => (
                       <TouchableOpacity
                         key={num}
+                        accessibilityRole="button"
+                        accessibilityLabel={`${num}: ${getSeverityLabel(num)}`}
                         onPressIn={() => setSliderHoverValue(num)}
                         onPress={() => handleSliderSelection(num)}
                         activeOpacity={0.8}
@@ -2803,7 +2811,7 @@ export default function Chatbot({ onBackToHome, route }: ChatbotProps & { route?
             title="Continue to Home"
             onPress={() => {
               setShowContinueButton(false);
-              navigation.navigate('MainScreenTabs', {
+              navigation.popTo('MainScreenTabs', {
                 screen: 'HomeScreen',
                 params: { shouldRefresh: true }
               });

@@ -2,13 +2,16 @@ import { Ionicons } from '@expo/vector-icons';
 import MaskedView from '@react-native-masked-view/masked-view';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { LinearGradient } from 'expo-linear-gradient';
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
+import { billingService, BillingState, billingPeriod, billingLegalLinks } from '@/services/billingService';
 const PAYWALL_SLIDE1_ICON = require("../../assets/images/paywallSlide1Icon.png");
 const PAYWALL_SLIDE2_ICON = require("../../assets/images/paywallSlide2Icon.png");
-const PAYWALL_SLIDE3_ICON = require("../../assets/images/paywallSlide3Icon.png");
-const PAYWALL_SLIDE4_ICON = require("../../assets/images/paywallSlide4Icon.png");
+const PAYWALL_SLIDE3_ICON = require("../../assets/images/paywallSlide4Icon.png");
+const PAYWALL_SLIDE4_ICON = require("../../assets/images/paywallSlide2Icon.png");
 
 import {
+    Alert,
+    Linking,
     Dimensions,
     FlatList,
     Image,
@@ -40,6 +43,64 @@ export default function PaywallScreen() {
     const navigation = useNavigation();
     const [currentPage, setCurrentPage] = useState(0);
     const [showPaymentPlan, setShowPaymentPlan] = useState(false);
+    const [billing, setBilling] = useState<BillingState | null>(null);
+    const [selectedPackage, setSelectedPackage] = useState<string | null>(null);
+    const [loadingPlans, setLoadingPlans] = useState(true);
+    const [busy, setBusy] = useState(false);
+    const activeRef = useRef(false);
+    const selected = billing?.packages.find(item => item.identifier === selectedPackage);
+
+    const refreshPlans = async () => {
+        if (activeRef.current) setLoadingPlans(true);
+        const state = await billingService.getPaywallState();
+        if (activeRef.current) {
+            setBilling(state);
+            setSelectedPackage(previous => state.packages.some(item => item.identifier === previous)
+                ? previous : state.packages[0]?.identifier || null);
+            setLoadingPlans(false);
+        }
+    };
+
+    useFocusEffect(React.useCallback(() => {
+        activeRef.current = true;
+        void refreshPlans();
+        return () => { activeRef.current = false; };
+    }, []));
+
+    const handleSubscribe = async () => {
+        if (!selected || busy) return;
+        setBusy(true);
+        try {
+            const result = await billingService.purchase(selected);
+            if (!activeRef.current || result.status === 'cancelled') return;
+            if (result.status === 'active') Alert.alert('Auvra Pro', 'Your subscription is active.');
+            else Alert.alert('Purchase pending', 'Your purchase is awaiting activation. Check again shortly; you do not need to purchase again.');
+            await refreshPlans();
+        } catch (error: any) {
+            if (activeRef.current) Alert.alert('Subscription unavailable', error.message || 'Please try again.');
+        } finally { if (activeRef.current) setBusy(false); }
+    };
+
+    const handleRestore = async () => {
+        if (busy) return;
+        setBusy(true);
+        try {
+            const result = await billingService.restore();
+            if (!activeRef.current || result.status === 'cancelled') return;
+            Alert.alert('Restore purchases', result.status === 'active' ? 'Your Auvra Pro access is active.'
+                : result.status === 'pending' ? 'Your purchase is awaiting activation. Please check again shortly.'
+                : 'No active Auvra Pro subscription was found for this account.');
+            await refreshPlans();
+        } catch (error: any) {
+            if (activeRef.current) Alert.alert('Restore purchases', error.message || 'Please try again.');
+        } finally { if (activeRef.current) setBusy(false); }
+    };
+
+    const handleManage = async () => {
+        try { await billingService.manage(); }
+        catch { Alert.alert('Manage subscription', 'Open your app store subscription settings to manage Auvra Pro.'); }
+    };
+
 
     // Disable back gesture when using horizontal scrolling
     useFocusEffect(
@@ -71,27 +132,27 @@ export default function PaywallScreen() {
     const features = [
         {
             id: 1,
-            title: 'Unlock the ability to upload labs',
-            description: 'Labs helps us adapt the action plan with high-confidence clinical accuracy.',
+            title: 'Keep your lab reports in one place',
+            description: 'Optional Pro report uploads are being prepared alongside your saved health history.',
             icon: '🩸',
             testLabels: ['Testosterone', 'TSH', 'HbA1c', 'LH, FSH', 'Insulin', 'DHEA', 'T3'],
         },
         {
             id: 2,
-            title: 'Add ethnicity, fitness goals, medical history to further personalize your plan',
-            description: 'So your action plan is made for the whole YOU!',
+            title: 'Bring more context to your daily routine',
+            description: 'Build on your saved preferences, goals and check-ins.',
             icon: '📋',
         },
         {
             id: 3,
-            title: 'Access to Blood test kits \n at a discounted price',
-            description: 'No labs? No worries! blood test for 25% off',
+            title: 'See your recorded progress over time',
+            description: 'Revisit your own check-ins and completed actions.',
             icon: '🩸',
         },
         {
             id: 4,
-            title: 'Fast track to significant \n results in just 3 months!',
-            description: 'High accuracy action plan = faster results',
+            title: 'Choose a plan that fits your routine',
+            description: 'Clear billing periods, restore purchases and subscription controls.',
             icon: '📊',
         },
     ];
@@ -258,7 +319,8 @@ export default function PaywallScreen() {
                     </View>
 
                     {/* Header Text */}
-                    <View style={styles.headerText}>
+                    <View style={styles.headerText} accessible accessibilityRole="header"
+                        accessibilityLabel={showPaymentPlan ? 'Choose an Auvra Pro plan' : 'Auvra Pro. Your routine, more personal.'}>
                         {!showPaymentPlan ? (
                             <>
                                 <View style={styles.maskedViewContainer}>
@@ -267,7 +329,7 @@ export default function PaywallScreen() {
                                             style={styles.maskedViewInner}
                                             maskElement={
                                                 <Text style={[styles.headerTitleMask, { backgroundColor: 'transparent' }]}>
-                                                    Clinical Accuracy. Faster results.
+                                                    Your routine. More personal.
                                                 </Text>
                                             }
                                         >
@@ -280,7 +342,7 @@ export default function PaywallScreen() {
                                         </MaskedView>
                                     </View>
                                 </View>
-                                <Text style={styles.headerSubtitle}>Try Auvra Pro today!</Text>
+                                <Text style={styles.headerSubtitle}>Explore Auvra Pro</Text>
                             </>
                         ) : (
                             <>
@@ -358,111 +420,39 @@ export default function PaywallScreen() {
                     </>
                 ) : (
                     <>
-                        {/* Payment Plan Comparison */}
-                        <View style={styles.comparisonContainer}>
-                            <View style={styles.comparisonTable}>
-                                <View style={styles.comparisonRow}>
-                                    <Text style={styles.comparisonLabel}></Text>
-                                    <View style={[styles.proRow, styles.proRowFirst]}>
-                                        <LinearGradient
-                                            colors={['#A29AEA', '#C17EC9', '#D482B9', '#E98BAC', '#FDC6D1']}
-                                            locations={[0.1498, 0.6395, 0.915, 1.0, 1.0]}
-                                            start={{ x: 0, y: 0 }}
-                                            end={{ x: 1, y: 0 }}
-                                            style={styles.proLabelContainer}
-                                        >
-                                            <Text style={styles.proLabel}>PRO</Text>
-                                        </LinearGradient>
-                                    </View>
-                                    <Text style={styles.colName}>ChatGPT</Text>
-                                    <Text style={styles.colName}>OBGYN</Text>
-                                </View>
-                                <View style={styles.comparisonRow}>
-                                    <Text style={styles.comparisonLabel}>Cost</Text>
-                                    <View style={styles.proRow}>
-                                        <Text style={styles.proPrice}>$6</Text>
-                                        <Text style={styles.proPeriod}>a week</Text>
-                                    </View>
-                                    <View style={styles.priceContainer}>
-                                        <Text style={styles.chatgptPrice}>$20</Text>
-                                        <Text style={styles.chatgptPeriod}>a month</Text>
-                                    </View>
-                                    <View style={styles.priceContainer}>
-                                        <Text style={styles.obgynPrice}>$500+</Text>
-                                        <Text style={styles.obgynPeriod}>a visit</Text>
-                                    </View>
-                                </View>
-
-                                <View style={styles.comparisonRow}>
-                                    <Text style={styles.comparisonLabel}>Accuracy</Text>
-                                    <View style={styles.proRow}>
-                                        <Text style={styles.proValue}>High</Text>
-                                    </View>
-                                    <Text style={styles.chatgptValue}>Medium</Text>
-                                    <Text style={styles.obgynValue}>High</Text>
-                                </View>
-
-                                <View style={styles.comparisonRow}>
-                                    <Text style={styles.comparisonLabel}>Fun</Text>
-                                    <View style={styles.proRow}>
-                                        <Ionicons name="checkmark" size={scale(16)} color={COLORS.white} />
-                                    </View>
-                                    <View style={styles.iconContainer}>
-                                        <Ionicons name="close" size={scale(16)} color="#949494" />
-                                    </View>
-                                    <View style={styles.iconContainer}>
-                                        <Ionicons name="close" size={scale(16)} color="#949494" />
-                                    </View>
-                                </View>
-
-                                <View style={styles.comparisonRow}>
-                                    <Text style={styles.comparisonLabel}>Available 24/7</Text>
-                                    <View style={styles.proRow}>
-                                        <Ionicons name="checkmark" size={scale(16)} color={COLORS.white} />
-                                    </View>
-                                    <View style={styles.iconContainer}>
-                                        <Ionicons name="checkmark" size={scale(16)} color="#949494" />
-                                    </View>
-                                    <View style={styles.iconContainer}>
-                                        <Ionicons name="close" size={scale(16)} color="#949494" />
-                                    </View>
-                                </View>
-
-                                <View style={styles.comparisonRow}>
-                                    <Text style={styles.personalizedLabel}>Personalized</Text>
-                                    <View style={[styles.proRow, styles.proRowLast]}>
-                                        <Ionicons name="checkmark" size={scale(16)} color={COLORS.white} />
-                                    </View>
-                                    <View style={styles.iconContainer}>
-                                        <Ionicons name="close" size={scale(16)} color="#949494" />
-                                    </View>
-                                    <View style={styles.iconContainer}>
-                                        <Ionicons name="checkmark" size={scale(16)} color="#949494" />
-                                    </View>
-                                </View>
-                            </View>
-                        </View>
-
-                        {/* Offer Card */}
                         <View style={styles.offerCard}>
-                            <Text style={styles.offerSubtext}>Give Auvra a fair chance to see results</Text>
-                            <View style={styles.offerMainTextContainer}>
-                                <Text style={styles.offerMainText}>Try Auvra Pro for 3 months at</Text>
-                                <MaskedView
-                                    style={styles.offerHighlightContainer}
-                                    maskElement={
-                                        <Text style={[styles.offerHighlightText, { backgroundColor: 'transparent' }]}>
-                                            just $20/month
-                                        </Text>
-                                    }
-                                >
-                                    <LinearGradient
-                                        colors={['#A29AEA', '#C17EC9', '#D482B9', '#E98BAC', '#FDC6D1']}
-                                        start={{ x: 0, y: 0 }}
-                                        end={{ x: 1, y: 0 }}
-                                        style={styles.offerHighlightGradient}
-                                    />
-                                </MaskedView>
+                            <Text style={styles.offerMainText}>Choose your plan</Text>
+                            <Text style={styles.offerSubtext}>{loadingPlans ? 'Loading subscription options…' : billing?.message || 'Prices and billing periods come from your app store.'}</Text>
+                            {billing?.isTest && <Text style={styles.offerSubtext}>Test purchase mode · no real payment</Text>}
+                        </View>
+                        {billing?.packages.map(item => (
+                            <TouchableOpacity key={item.identifier} accessibilityRole="radio"
+                                accessibilityLabel={`${item.product.priceString} every ${billingPeriod(item.product.subscriptionPeriod)}`}
+                                accessibilityState={{ checked: selectedPackage === item.identifier, disabled: busy }}
+                                disabled={busy}
+                                onPress={() => setSelectedPackage(item.identifier)}
+                                style={[styles.offerCard, { borderWidth: 2, borderColor: selectedPackage === item.identifier ? '#C17EC9' : '#EEEEEE' }]}>
+                                <Text style={[styles.offerHighlightText, { color: '#C17EC9' }]}>{item.product.priceString}</Text>
+                                <Text style={styles.offerSubtext}>Billed every {billingPeriod(item.product.subscriptionPeriod)}</Text>
+                            </TouchableOpacity>
+                        ))}
+                        {billing?.available && <View style={styles.offerCard}>
+                            <Text style={styles.offerSubtext}>Payment is charged to your store account. Your subscription renews automatically unless cancelled in your store subscription settings.</Text>
+                        </View>}
+                        <View style={[styles.offerCard, { gap: verticalScale(12) }]}>
+                            <TouchableOpacity accessibilityRole="button" disabled={busy || loadingPlans} onPress={handleRestore}>
+                                <Text style={[styles.offerSubtext, { color: '#C17EC9' }]}>Restore purchases</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity accessibilityRole="button" disabled={busy} onPress={() => void refreshPlans()}>
+                                <Text style={[styles.offerSubtext, { color: '#C17EC9' }]}>{billing?.pending ? 'Check activation' : 'Refresh plans'}</Text>
+                            </TouchableOpacity>
+                            <View style={{ flexDirection: 'row', justifyContent: 'center', gap: scale(20) }}>
+                                <TouchableOpacity disabled={!billingLegalLinks.terms} accessibilityRole="link" onPress={() => Linking.openURL(billingLegalLinks.terms)}>
+                                    <Text style={styles.offerSubtext}>Terms</Text>
+                                </TouchableOpacity>
+                                <TouchableOpacity disabled={!billingLegalLinks.privacy} accessibilityRole="link" onPress={() => Linking.openURL(billingLegalLinks.privacy)}>
+                                    <Text style={styles.offerSubtext}>Privacy</Text>
+                                </TouchableOpacity>
                             </View>
                         </View>
                     </>
@@ -496,10 +486,14 @@ export default function PaywallScreen() {
                 />
 
                 {/* CTA Button */}
-                <TouchableOpacity style={styles.ctaButton} onPress={!showPaymentPlan ? handleInvestInHealth : () => console.log('Process payment')}>
+                <TouchableOpacity style={[styles.ctaButton, busy && { opacity: 0.6 }]} disabled={busy || (showPaymentPlan && loadingPlans)}
+                    accessibilityRole="button"
+                    onPress={!showPaymentPlan ? handleInvestInHealth : billing?.isPro ? handleManage
+                        : billing?.pending ? () => void refreshPlans()
+                        : billing?.available && selected ? () => void handleSubscribe() : handleClose}>
                     <View style={styles.ctaButtonContent}>
                         <Text style={styles.ctaButtonText}>
-                            {!showPaymentPlan ? 'I will invest in my health!' : 'Yes! Let’s go'}
+                            {busy ? 'Please wait…' : !showPaymentPlan ? 'See plans' : loadingPlans ? 'Loading plans…' : billing?.isPro ? 'Manage subscription' : billing?.pending ? 'Check activation' : billing?.available && selected ? `Subscribe · ${selected.product.priceString}` : 'Continue with Auvra'}
                         </Text>
                     </View>
                 </TouchableOpacity>
@@ -530,7 +524,6 @@ const styles = StyleSheet.create({
     // },
     timeText: {
         fontSize: moderateScale(15),
-        fontFamily: 'Inter600',
         color: COLORS.black,
         fontFamily: FONT_FAMILIES['Inter-SemiBold'],
     },
@@ -650,7 +643,6 @@ const styles = StyleSheet.create({
     },
     headerTitleMask: {
         fontSize: moderateScale(16, 1.5),
-        fontFamily: 'Inter600',
         textAlign: 'center',
         fontFamily: 'NotoSerif600',
         lineHeight: moderateScale(24, 1.5),
@@ -905,7 +897,6 @@ const styles = StyleSheet.create({
     cardTitle: {
         fontSize: moderateScale(12, 1.5),
         lineHeight: moderateScale(16, 1.5),
-        fontFamily: 'Inter600',
         color: '#404040',
         textAlign: 'center',
         fontFamily: 'NotoSerif600',
@@ -983,7 +974,6 @@ const styles = StyleSheet.create({
     ctaButtonText: {
         fontSize: moderateScale(14, 1.5),
         lineHeight: moderateScale(18, 1.5),
-        fontFamily: 'Inter500',
         color: COLORS.black,
         fontFamily: FONT_FAMILIES['Inter-Medium'],
     },
@@ -1043,14 +1033,12 @@ const styles = StyleSheet.create({
     proLabel: {
         fontSize: moderateScale(14, 1.5),
         lineHeight: moderateScale(18, 1.5),
-        fontFamily: 'Inter600',
         color: COLORS.white,
         fontFamily: 'Inter-Medium',
     },
     colName: {
         fontSize: moderateScale(14, 1.5),
         lineHeight: moderateScale(18, 1.5),
-        fontFamily: 'Inter600',
         color: COLORS.neutral700,
         fontFamily: 'Inter-Medium',
         textAlign: 'center',
@@ -1092,14 +1080,12 @@ const styles = StyleSheet.create({
     proPrice: {
         fontSize: moderateScale(12, 1.5),
         lineHeight: moderateScale(14, 1.5),
-        fontFamily: 'Inter600',
         color: COLORS.white,
         fontFamily: 'Inter-Bold',
     },
     proPeriod: {
         fontSize: moderateScale(12, 1.5),
         lineHeight: moderateScale(14, 1.5),
-        fontFamily: 'Inter600',
         color: COLORS.white,
         fontFamily: 'Inter-Bold',
     },
@@ -1107,7 +1093,6 @@ const styles = StyleSheet.create({
         textAlign: 'center',
         fontSize: moderateScale(12, 1.5),
         lineHeight: moderateScale(14, 1.5),
-        fontFamily: 'Inter600',
         color: COLORS.white,
         fontFamily: 'Inter-Bold',
     },

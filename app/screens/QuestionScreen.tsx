@@ -21,6 +21,8 @@ import OthersOption from '@/components/customComponent/OthersOption';
 import TextInputContainer from '@/components/customComponent/TextInputContainer';
 import { getOptionsWithDescriptions } from '@/constants/QuestionOptions';
 import { createInputStyle } from '@/utils/inputStyles';
+import { parseCalendarDate } from '@/utils/calendarDate';
+import { isQuestionAnswered } from '@/utils/onboardingValidation';
 import MaskedView from '@react-native-masked-view/masked-view';
 import { LinearGradient } from 'expo-linear-gradient';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-aware-scroll-view';
@@ -588,41 +590,7 @@ const QuestionScreen = () => {
   const isCurrentStepComplete = () => {
     const currentQuestions = currentStepData.questions;
 
-    return currentQuestions.every(q => {
-      const answer = answers[q.key];
-
-      // Subheadings don't require answers
-      if (q.isSubheading) {
-        return true;
-      }
-
-      // Text input validation
-      if (q.inputType === 'text') {
-        return answer && typeof answer === 'string' && answer.trim().length > 0;
-      }
-
-      // Number input validation (age)
-      if (q.inputType === 'number') {
-        return answer && typeof answer === 'number' && answer > 0;
-      }
-
-      // Date input validation (handles "I'm not sure" button)
-      if (q.inputType === 'date') {
-        return answer !== undefined && answer !== '';
-      }
-
-      // Single choice validation (handles "I'm not sure" button)
-      if (q.inputType === 'single-choice') {
-        return answer !== undefined && answer !== '';
-      }
-
-      // Multiple choice validation
-      if (q.inputType === 'multiple-choice') {
-        return Array.isArray(answer) && answer.length > 0;
-      }
-
-      return false;
-    });
+    return currentQuestions.every(q => isQuestionAnswered(q, answers[q.key]));
   };
 
 
@@ -1019,25 +987,8 @@ const QuestionScreen = () => {
                     />
                   ) : q.inputType === 'date' ? (
                     <DatePickerButton
-                      value={(() => {
-                        if (answers[q.key]) {
-                          const dateValue = answers[q.key] as string;
-                          // Try to parse the date - handle MM/DD/YYYY format
-                          if (typeof dateValue === 'string' && dateValue.includes('/')) {
-                            const [month, day, year] = dateValue.split('/');
-                            const parsedDate = new Date(parseInt(year), parseInt(month) - 1, parseInt(day));
-                            if (!isNaN(parsedDate.getTime())) {
-                              return parsedDate;
-                            }
-                          }
-                          // Fallback to direct parsing
-                          const directParse = new Date(dateValue);
-                          if (!isNaN(directParse.getTime())) {
-                            return directParse;
-                          }
-                        }
-                        return new Date();
-                      })()}
+                      value={parseCalendarDate(answers[q.key])}
+                      maximumDate={q.key === 'lastPeriodDate' ? new Date() : undefined}
                       onDateChange={(date) => {
                         const formattedDate = `${(date.getMonth() + 1).toString().padStart(2, '0')}/${date.getDate().toString().padStart(2, '0')}/${date.getFullYear()}`;
                         console.log('Saving date:', formattedDate, 'to field:', q.key);
@@ -1528,4 +1479,4 @@ const styles = StyleSheet.create({
   },
 });
 
-export default QuestionScreen; 
+export default QuestionScreen;

@@ -11,13 +11,15 @@ import SimpleDatePicker from './SimpleDatePicker';
 
 interface DatePickerButtonProps {
   /** Selected date */
-  value: Date;
+  value?: Date;
   /** Function called when date changes */
   onDateChange: (date: Date) => void;
   /** Placeholder text when no date is selected */
   placeholder?: string;
   /** Whether the picker is disabled */
   disabled?: boolean;
+  minimumDate?: Date;
+  maximumDate?: Date;
   /** Additional styles for the button */
   style?: any;
 }
@@ -27,6 +29,8 @@ const DatePickerButton: React.FC<DatePickerButtonProps> = ({
   onDateChange,
   placeholder = "Select Date",
   disabled = false,
+  minimumDate,
+  maximumDate,
   style,
 }) => {
   const [isPickerVisible, setIsPickerVisible] = useState(false);
@@ -70,7 +74,7 @@ const DatePickerButton: React.FC<DatePickerButtonProps> = ({
             createInputTextStyle(disabled ? 'default' : 'default'),
             disabled && styles.buttonTextDisabled
           ]}>
-            {formatDate(value)}
+            {value ? formatDate(value) : placeholder}
           </Text>
           <View style={styles.arrowContainer}>
             <Text style={[
@@ -82,11 +86,13 @@ const DatePickerButton: React.FC<DatePickerButtonProps> = ({
       </TouchableOpacity>
 
       <SimpleDatePicker
-        value={value}
+        value={value || new Date()}
         onDateChange={handleDateChange}
         visible={isPickerVisible}
         onClose={handleClose}
         placeholder={placeholder}
+        minimumDate={minimumDate}
+        maximumDate={maximumDate}
       />
     </>
   );

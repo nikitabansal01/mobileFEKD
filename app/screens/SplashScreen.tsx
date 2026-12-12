@@ -14,6 +14,7 @@ import {
 import { moderateScale, scale, verticalScale } from 'react-native-size-matters';
 import authService from '@/services/authService';
 import { auth } from '@/config/firebase';
+import { postAuthDestination } from '@/services/signupSetupService';
 
 const { width: screenWidth, height: screenHeight } = Dimensions.get('window');
 
@@ -65,7 +66,7 @@ export default function SplashScreen() {
           console.log('✅ User already logged in via Firebase, navigating to MainScreenTabs');
           await authService.setLoggedIn(auth.currentUser.uid);
           setAuthChecked(true);
-          navigation.replace('MainScreenTabs');
+          navigation.replace(await postAuthDestination(auth.currentUser.uid));
           return;
         }
 
@@ -75,7 +76,7 @@ export default function SplashScreen() {
         if (autoLoginResult.success) {
           console.log('✅ Auto-login successful, navigating to MainScreenTabs');
           setAuthChecked(true);
-          navigation.replace('MainScreenTabs');
+          navigation.replace(autoLoginResult.user?.uid ? await postAuthDestination(autoLoginResult.user.uid) : 'LoginScreen');
           return;
         }
 

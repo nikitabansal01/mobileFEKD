@@ -1,3 +1,4 @@
+import { postAuthDestination } from '../services/signupSetupService';
 
 import AppleIconSvg from "@/assets/images/SVG/OnboardingSVG/AppleIconSvg";
 import GoogleIconSvg from "@/assets/images/SVG/OnboardingSVG/GoogleIconSvg";
@@ -12,7 +13,7 @@ import { StackNavigationProp } from '@react-navigation/stack';
 import * as AppleAuthentication from 'expo-apple-authentication';
 import * as Google from 'expo-auth-session/providers/google';
 import * as WebBrowser from 'expo-web-browser';
-import { GoogleAuthProvider, OAuthProvider, signInWithCredential } from 'firebase/auth';
+import { GoogleAuthProvider, OAuthProvider, signInWithCredential, getAdditionalUserInfo } from 'firebase/auth';
 import React, { useEffect, useState } from "react";
 import {
   Alert,
@@ -106,10 +107,10 @@ const LoginBottomSheet = ({ visible, onClose }: LoginBottomSheetProps) => {
       setLoading(true);
       setLoadingMessage('Signing in with Google...');
 
-      signInWithCredential(auth, credential)
+      AsyncStorage.setItem('session_link_complete', 'pending').then(() => signInWithCredential(auth, credential))
         .then(async (result) => {
           // CRITICAL: Distinguish between NEW users (signup) and RETURNING users (login)
-          const isNewUser = !!result?.additionalUserInfo?.isNewUser;
+          const isNewUser = !!getAdditionalUserInfo(result)?.isNewUser;
           console.log(`🔐 [Google Auth] isNewUser=${isNewUser}, uid=${result.user.uid}`);
 
           // Track post-auth flow timing for debugging performance (signup vs login)
@@ -142,7 +143,8 @@ const LoginBottomSheet = ({ visible, onClose }: LoginBottomSheetProps) => {
           } else {
             // RETURNING USER: Skip session link entirely!
             // Clear any stale flags from previous sessions
-            await AsyncStorage.multiRemove([
+            const destination = await postAuthDestination(result.user.uid);
+            if (destination === 'MainScreenTabs') await AsyncStorage.multiRemove([
               'plan_generating_in_background',
               'session_link_complete',
               'fresh_signup_pending_refresh',
@@ -153,7 +155,7 @@ const LoginBottomSheet = ({ visible, onClose }: LoginBottomSheetProps) => {
             console.log('✅ [Google Auth] Returning user - navigating directly to MainScreenTabs');
             Alert.alert('Success', 'Google login successful!');
             onClose();
-            navigation.navigate('MainScreenTabs');
+            navigation.navigate(destination);
           }
         })
         .catch((error) => {
@@ -277,10 +279,11 @@ const LoginBottomSheet = ({ visible, onClose }: LoginBottomSheetProps) => {
         idToken: credential.identityToken!,
       });
 
+      await AsyncStorage.setItem('session_link_complete', 'pending');
       const result = await signInWithCredential(auth, firebaseCredential);
 
       // CRITICAL: Distinguish between NEW users (signup) and RETURNING users (login)
-      const isNewUser = !!result?.additionalUserInfo?.isNewUser;
+      const isNewUser = !!getAdditionalUserInfo(result)?.isNewUser;
       console.log(`🔐 [Apple Auth] isNewUser=${isNewUser}, uid=${result.user.uid}`);
 
       // Save login state using authService (Apple doesn't store passwords)
@@ -305,7 +308,8 @@ const LoginBottomSheet = ({ visible, onClose }: LoginBottomSheetProps) => {
       } else {
         // RETURNING USER: Skip session link entirely!
         // Clear any stale flags from previous sessions
-        await AsyncStorage.multiRemove([
+        const destination = await postAuthDestination(result.user.uid);
+        if (destination === 'MainScreenTabs') await AsyncStorage.multiRemove([
           'plan_generating_in_background',
           'session_link_complete',
           'fresh_signup_pending_refresh',
@@ -316,7 +320,7 @@ const LoginBottomSheet = ({ visible, onClose }: LoginBottomSheetProps) => {
         console.log('✅ [Apple Auth] Returning user - navigating directly to MainScreenTabs');
         Alert.alert('Success', 'Apple login successful!');
         onClose();
-        navigation.navigate('MainScreenTabs');
+        navigation.navigate(destination);
       }
     } catch (error: any) {
       Alert.alert("Error", error.message || "Apple signup failed");

@@ -44,6 +44,9 @@ const PrimaryButton = ({ title, onPress, style, disabled = false, children }: Pr
       ]}
       onPress={onPress}
       disabled={disabled}
+      accessibilityRole="button"
+      accessibilityLabel={title}
+      accessibilityState={{ disabled }}
     >
       {children ? children : (
         <Text style={[
@@ -89,4 +92,4 @@ const styles = StyleSheet.create({
   },
 });
 
-export default PrimaryButton; 
+export default PrimaryButton;

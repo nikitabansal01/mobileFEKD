@@ -1,3 +1,4 @@
+import { isCheckinCompletedOnPlanDate } from '../utils/checkinDate';
 // ActionPlanTimeline.tsx
 import Images from '@/assets/images';
 import { useNavigation } from '@react-navigation/native';
@@ -20,7 +21,7 @@ import CompletedCheckSvg from '../assets/images/SVG/CompletedCheckSvg';
 
 // ====== Type imports ======
 import { moderateScale, scale, verticalScale } from 'react-native-size-matters';
-import { Assignment } from '../services/homeService';
+import { Assignment, WeeklyCheckinStatus } from '../services/homeService';
 type AssignmentsMap = Record<string, Assignment[]>;
 
 // ====== Time slot icon mapping ======
@@ -57,9 +58,9 @@ type TimeSlotPosition = {
 const AnimatedPath = Animated.createAnimatedComponent(Path);
 
 // ====== Tomorrow dummy data (first item only) ======
-const DUMMY_TOMORROW_DATA: Assignment[] = [
+const LOCKED_PREVIEW_ILLUSTRATION: Assignment[] = [
   {
-    id: 999,
+    id: -1,
     recommendation_id: 1,
     title: "Pumpkin Seeds",
     purpose: "Acne, PCOS",
@@ -87,14 +88,12 @@ const DUMMY_TOMORROW_DATA: Assignment[] = [
 type Props = {
   /** Date label for the top section (e.g., "August 25, 2025") */
   dateLabel?: string;
+  planDate?: string;
+  planTimezone?: string;
   /** Time-based action assignments */
   assignments?: AssignmentsMap;
   /** Weekly check-in status from API */
-  weeklyCheckinStatus?: {
-    is_available: boolean;
-    is_due: boolean;
-    incomplete_id: string | null;
-  } | null;
+  weeklyCheckinStatus?: WeeklyCheckinStatus | null;
 };
 
 /**
@@ -110,6 +109,8 @@ type Props = {
 export default function ActionPlanTimeline({
   dateLabel = formatToday(new Date()),
   assignments = {},
+  planDate,
+  planTimezone,
   weeklyCheckinStatus = null,
 }: Props) {
   const navigation = useNavigation<any>();
@@ -193,25 +194,9 @@ export default function ActionPlanTimeline({
     let weeklyCheckIn: Assignment | null = null;
 
     // Check if weekly check-in was completed today (relative to the plan date)
-    const isCompletedToday = (): boolean => {
-      if (!weeklyCheckinStatus?.last_completed) return false;
-
-      // Use the plan date from backend as the reference point for "today"
-      // to avoid mismatch between device time and content time
-      const planDate = assignments?.date || new Date().toISOString().split('T')[0];
-
-      try {
-        // Convert last_completed (UTC) to a date object
-        const completedDate = new Date(weeklyCheckinStatus.last_completed);
-        // Format to YYYY-MM-DD in local time
-        const completedDateStr = `${completedDate.getFullYear()}-${String(completedDate.getMonth() + 1).padStart(2, '0')}-${String(completedDate.getDate()).padStart(2, '0')}`;
-
-        return completedDateStr === planDate;
-      } catch (e) {
-        // Fallback to prefix matching if parsing fails
-        return weeklyCheckinStatus.last_completed.startsWith(planDate);
-      }
-    };
+    const isCompletedToday = (): boolean => isCheckinCompletedOnPlanDate(
+      weeklyCheckinStatus?.last_completed, planDate, planTimezone,
+    );
 
     const completedToday = isCompletedToday();
 
@@ -294,9 +279,9 @@ export default function ActionPlanTimeline({
     // console.log('🔍 Today Assignments processing (SORTED):', {...});
 
     return arr;
-  }, [assignments, weeklyCheckinStatus]);
+  }, [assignments, planDate, planTimezone, weeklyCheckinStatus]);
 
-  const tomorrowAssignments: Assignment[] = DUMMY_TOMORROW_DATA;
+  const tomorrowAssignments: Assignment[] = LOCKED_PREVIEW_ILLUSTRATION;
 
   // Start pulsing animation for completed actions
   useEffect(() => {
@@ -1121,8 +1106,8 @@ export default function ActionPlanTimeline({
 
             // Calculate date (tomorrow relative to plan date)
             let tomorrow: Date;
-            if (assignments?.date) {
-              const parts = assignments.date.split('-');
+            if (planDate) {
+              const parts = planDate.split('-');
               tomorrow = new Date(parseInt(parts[0]), parseInt(parts[1]) - 1, parseInt(parts[2]));
               tomorrow.setDate(tomorrow.getDate() + 1);
             } else {
@@ -1171,7 +1156,7 @@ export default function ActionPlanTimeline({
               : xCenter - CIRCLE_RADIUS - responsiveWidth(35) - responsiveWidth(3);
 
             return (
-              <View key={a.id.toString()} style={[StyleSheet.absoluteFill, styles.tomorrowItem]} pointerEvents="box-none">
+              <View key={a.id.toString()} style={[StyleSheet.absoluteFill, styles.tomorrowItem]} pointerEvents="box-none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
                 {/* Tomorrow image circle */}
                 <View
                   style={[

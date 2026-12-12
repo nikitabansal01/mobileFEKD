@@ -752,20 +752,20 @@ export default function PersonalizeScreen() {
           </View>
           <View style={styles.labsTextContainer}>
             <Text style={styles.labsTitleText}>
-              Get your action plan personalized to your labs
+              Your lab reports, in one place
             </Text>
             <Text style={styles.labsDescriptionText}>
-              Blood work help us adapt the action plan with clinical accuracy.
+              Lab report uploads are not available in this version yet.
             </Text>
           </View>
         </View>
       </View>
 
       <View style={styles.uploadButtonContainer}>
-        <TouchableOpacity style={styles.uploadButton} onPress={() => navigation.navigate('PaywallScreen')}>
+        <TouchableOpacity style={styles.uploadButton} accessibilityRole="button" accessibilityLabel="Lab report availability" onPress={() => Alert.alert('Lab reports', 'Uploading and reviewing lab reports is not available yet. You can continue personalizing your routine with your saved preferences and check-ins.')}>
           <View style={styles.uploadButtonContent}>
-            <Text style={styles.uploadButtonText}>Upload Blood Report </Text>
-            <Ionicons name="cloud-upload-outline" size={18} color={COLORS.black} />
+            <Text style={styles.uploadButtonText}>About lab reports </Text>
+            <Ionicons name="information-circle-outline" size={18} color={COLORS.black} />
           </View>
         </TouchableOpacity>
       </View>
@@ -849,7 +849,7 @@ export default function PersonalizeScreen() {
             <Text style={styles.streakLabel}>day streak</Text>
             <View style={styles.streakTextContainer}>
               <View style={styles.top20Badge}>
-                <Text style={styles.top20Text}>You are amongst the top 20% now!</Text>
+                <Text style={styles.top20Text}>Your routine grows with you</Text>
               </View>
             </View>
           </View>
@@ -1754,7 +1754,6 @@ const styles = StyleSheet.create({
   },
   milestoneName: {
     fontSize: moderateScale(12, 1.5),
-    fontFamily: 'Inter500',
     fontFamily: FONT_FAMILIES['Inter-Regular'],
     lineHeight: moderateScale(15, 1.5),
     includeFontPadding: isAndroid ? false : undefined,
@@ -1785,7 +1784,6 @@ const styles = StyleSheet.create({
   },
   dividerText: {
     fontSize: moderateScale(14, 1.5),
-    fontFamily: 'Inter500',
     color: COLORS.greyMedium,
     fontFamily: 'NotoSerif400',
     lineHeight: moderateScale(21, 1.5),
@@ -1836,7 +1834,6 @@ const styles = StyleSheet.create({
   },
   rewardTitle: {
     fontSize: moderateScale(14, 1.5),
-    fontFamily: 'Inter500',
     color: COLORS.black,
     fontFamily: 'NotoSerif400',
     lineHeight: moderateScale(21, 1.5),

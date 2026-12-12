@@ -1,5 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+    ActivityIndicator,
+    Alert,
     Image,
     Modal,
     ScrollView,
@@ -10,39 +12,97 @@ import {
 } from 'react-native';
 import { responsiveFontSize, responsiveHeight, responsiveWidth } from 'react-native-responsive-dimensions';
 import Images from '../assets/images';
+import SimpleDatePicker from './SimpleDatePicker';
+import { loadCycleCalendarMonth, savePeriodStart, CycleCalendarMonth } from '../services/cycleCalendarService';
+import { calendarKey, shiftCalendarMonth } from '../utils/cycleCalendar';
+import { parseCalendarDate } from '../utils/calendarDate';
 
 interface CalendarBottomSheetProps {
   visible: boolean;
   onClose: () => void;
+  onUpdated?: (cycle: import('../services/homeService').CycleInfo) => void;
 }
 
-const CalendarBottomSheet: React.FC<CalendarBottomSheetProps> = ({ visible, onClose }) => {
+const CalendarBottomSheet: React.FC<CalendarBottomSheetProps> = ({ visible, onClose, onUpdated }) => {
   const [currentMonth, setCurrentMonth] = useState(new Date());
+  const [calendar, setCalendar] = useState<CycleCalendarMonth | null>(null);
+  const [selectedDate, setSelectedDate] = useState(calendarKey(new Date()));
+  const [selectedByUser, setSelectedByUser] = useState(false);
+  const [showPeriodPicker, setShowPeriodPicker] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [reload, setReload] = useState(0);
+  const saveController = useRef<AbortController | null>(null);
+  const monthKey = calendarKey(currentMonth).slice(0, 7);
+  const selectedDay = calendar?.days.find(day => day.date === selectedDate);
+
+  useEffect(() => {
+    if (!visible) return;
+    const controller = new AbortController();
+    setLoading(true); setError(''); setCalendar(null);
+    void loadCycleCalendarMonth(monthKey, controller.signal).then(data => {
+      if (controller.signal.aborted) return;
+      setCalendar(data);
+      setSelectedDate(previous => previous.slice(0, 7) === monthKey ? previous : `${monthKey}-01`);
+    }).catch(failure => { if (!controller.signal.aborted) setError('Your calendar could not be loaded. Check your connection and retry.'); })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [visible, monthKey, reload]);
+
+  useEffect(() => {
+    if (!visible) {
+      saveController.current?.abort();
+      saveController.current = null;
+      setSaving(false);
+      setShowPeriodPicker(false);
+    }
+    return () => saveController.current?.abort();
+  }, [visible]);
+
+  const openPeriodPicker = () => {
+    if (saving || loading) return;
+    if (!calendar?.cycle_info.can_update_period) {
+      Alert.alert('Cycle calendar', error || 'Updating your period information is not available yet.', [
+        { text: 'Close', style: 'cancel' }, { text: 'Retry', onPress: () => setReload(value => value + 1) },
+      ]);
+      return;
+    }
+    setShowPeriodPicker(true);
+  };
+  const saveDate = async (date: Date) => {
+    if (saveController.current && !saveController.current.signal.aborted) return;
+    const controller = new AbortController(); saveController.current = controller;
+    setSaving(true);
+    try {
+      const info = await savePeriodStart(calendarKey(date), controller.signal);
+      if (controller.signal.aborted) return;
+      onUpdated?.(info); setCurrentMonth(shiftCalendarMonth(date, 0)); setSelectedDate(calendarKey(date)); setReload(value => value + 1);
+    } catch (failure) { if (!controller.signal.aborted) Alert.alert('Period information', failure instanceof Error ? failure.message : 'The date could not be saved. Please try again.'); }
+    finally {
+      if (saveController.current === controller) {
+        saveController.current = null;
+        setSaving(false);
+      }
+    }
+  };
+  const dateKey = (day: number, month: Date) => calendarKey(new Date(month.getFullYear(), month.getMonth(), day));
+  const close = () => { if (!saving) { setShowPeriodPicker(false); onClose(); } };
+
 
   // Reset to current month when modal opens
   useEffect(() => {
     if (visible) {
       setCurrentMonth(new Date());
+      setSelectedByUser(false);
     }
   }, [visible]);
 
   // Navigate to previous month
-  const goToPreviousMonth = () => {
-    setCurrentMonth(prev => {
-      const newDate = new Date(prev);
-      newDate.setMonth(prev.getMonth() - 1);
-      return newDate;
-    });
-  };
-
-  // Navigate to next month
-  const goToNextMonth = () => {
-    setCurrentMonth(prev => {
-      const newDate = new Date(prev);
-      newDate.setMonth(prev.getMonth() + 1);
-      return newDate;
-    });
-  };
+  const canGoPrevious = !saving && monthKey > '1900-01';
+  const canGoNext = !saving && monthKey < '2100-12';
+  const goToPreviousMonth = () => { if (canGoPrevious) setCurrentMonth(value => shiftCalendarMonth(value, -1)); };
+  const goToNextMonth = () => { if (canGoNext) setCurrentMonth(value => shiftCalendarMonth(value, 1)); };
 
   const getDaysInMonth = (date: Date) => {
     const year = date.getFullYear();
@@ -72,36 +132,15 @@ const CalendarBottomSheet: React.FC<CalendarBottomSheetProps> = ({ visible, onCl
   };
 
   const getCyclePhase = (day: number, month: Date) => {
-    // Mock cycle phase logic - 30-day cycle
-    // In real app this would be based on user data
-    if (day >= 1 && day <= 5) return 'periods';
-    if (day >= 6 && day <= 14) return 'follicular';
-    if (day >= 15 && day <= 17) return 'ovulation';
-    if (day >= 18 && day <= 30) return 'luteal';
-    return 'luteal'; // Default for any edge cases
+    const phase = calendar?.days.find(record => record.date === dateKey(day, month))?.phase || '';
+    if (/menses|menstrual/i.test(phase)) return 'periods';
+    if (/follicular/i.test(phase)) return 'follicular';
+    if (/ovulation/i.test(phase)) return 'ovulation';
+    if (/luteal/i.test(phase)) return 'luteal';
+    return 'unknown';
   };
-
-  // Check if a specific day has period (mock data - in real app this would be user data)
-  const hasPeriodOnDay = (day: number, month: Date) => {
-    // Mock: 29-day cycle starting from 1st of every month
-    // This is a simplified mock - in real app would track actual cycle dates
-    const isFirstDayOfPeriod = day === 1;
-    return isFirstDayOfPeriod;
-    
-    // Real implementation would look something like:
-    // return userPeriodData.some(period => 
-    //   period.startDate.getDate() === day &&
-    //   period.startDate.getMonth() === month.getMonth() &&
-    //   period.startDate.getFullYear() === month.getFullYear()
-    // );
-  };
-
-  // Check if a specific day is during period (for dashed border)
-  const isOnPeriod = (day: number, month: Date) => {
-    // Mock: Period on 1st-5th of every month
-    const isPeriodDay = day >= 1 && day <= 5;
-    return isPeriodDay;
-  };
+  const hasPeriodOnDay = (day: number, month: Date) => calendar?.days.some(record => record.date === dateKey(day, month) && record.reported_period_start) || false;
+  const isOnPeriod = (day: number, month: Date) => getCyclePhase(day, month) === 'periods';
 
   const getCycleColor = (phase: string) => {
     switch (phase) {
@@ -109,7 +148,7 @@ const CalendarBottomSheet: React.FC<CalendarBottomSheetProps> = ({ visible, onCl
       case 'follicular': return '#ffcf00';
       case 'ovulation': return '#7ae071';
       case 'luteal': return '#d5d5d5';
-      default: return '#d5d5d5';
+      default: return 'transparent';
     }
   };
 
@@ -136,6 +175,11 @@ const CalendarBottomSheet: React.FC<CalendarBottomSheetProps> = ({ visible, onCl
     return (
       <TouchableOpacity
         key={index}
+        onPress={() => { setSelectedDate(dateKey(day, currentMonth)); setSelectedByUser(true); }}
+        accessibilityRole="button"
+        accessibilityLabel={`${dateKey(day, currentMonth)}${phase !== 'unknown' ? `, estimated ${phase} phase` : ''}${hasPeriod ? ', reported period start' : ''}`}
+        accessibilityState={{ selected: selectedDate === dateKey(day, currentMonth), disabled: saving }}
+        disabled={saving}
         style={[
           styles.dayContainer,
           {
@@ -164,11 +208,12 @@ const CalendarBottomSheet: React.FC<CalendarBottomSheetProps> = ({ visible, onCl
   const days = getDaysInMonth(currentMonth);
 
   return (
+    <>
     <Modal
       visible={visible}
       animationType="slide"
       transparent={true}
-      onRequestClose={onClose}
+      onRequestClose={close}
     >
       <View style={styles.overlay}>
         <View style={styles.container}>
@@ -176,7 +221,7 @@ const CalendarBottomSheet: React.FC<CalendarBottomSheetProps> = ({ visible, onCl
           <View style={styles.header}>
             <View style={styles.headerContent}>
               <Text style={styles.headerTitle}>My Cycle Calendar</Text>
-              <TouchableOpacity onPress={onClose} style={styles.closeButton}>
+              <TouchableOpacity onPress={close} disabled={saving} style={styles.closeButton} accessibilityRole="button" accessibilityLabel="Close cycle calendar">
                 <Text style={styles.closeIcon}>✕</Text>
               </TouchableOpacity>
             </View>
@@ -207,11 +252,11 @@ const CalendarBottomSheet: React.FC<CalendarBottomSheetProps> = ({ visible, onCl
             <View style={styles.calendar}>
               {/* Month Header */}
               <View style={styles.monthHeader}>
-                <TouchableOpacity onPress={goToPreviousMonth} style={styles.navButton}>
+                <TouchableOpacity onPress={goToPreviousMonth} disabled={!canGoPrevious} style={styles.navButton} accessibilityRole="button" accessibilityLabel="Previous calendar month">
                   <Text style={styles.navIcon}>‹</Text>
                 </TouchableOpacity>
                 <Text style={styles.monthText}>{getMonthName(currentMonth)}</Text>
-                <TouchableOpacity onPress={goToNextMonth} style={styles.navButton}>
+                <TouchableOpacity onPress={goToNextMonth} disabled={!canGoNext} style={styles.navButton} accessibilityRole="button" accessibilityLabel="Next calendar month">
                   <Text style={styles.navIcon}>›</Text>
                 </TouchableOpacity>
               </View>
@@ -234,15 +279,17 @@ const CalendarBottomSheet: React.FC<CalendarBottomSheetProps> = ({ visible, onCl
           <View style={styles.bottomInfo}>
             <View style={styles.infoCard}>
               <Text style={styles.infoText}>
-                Perfect time to tackle <Text style={styles.highlightText}>creative tasks</Text> and <Text style={styles.highlightText}>set new goals!</Text>
+                {loading ? 'Loading your cycle…' : error ? 'Your cycle information is temporarily unavailable.' : selectedByUser
+                  ? selectedDay?.phase ? <>Estimated <Text style={styles.highlightText}>{selectedDay.phase}</Text>{selectedDay.cycle_day ? ` · Day ${selectedDay.cycle_day}` : ''}</> : 'No cycle estimate is available for this date.'
+                  : <>Perfect time to tackle <Text style={styles.highlightText}>creative tasks</Text> and <Text style={styles.highlightText}>set new goals!</Text></>}
               </Text>
-              <TouchableOpacity style={styles.editButton}>
+              <TouchableOpacity style={styles.editButton} onPress={openPeriodPicker} disabled={saving || loading} accessibilityRole="button" accessibilityLabel="Edit period log" accessibilityState={{ disabled: saving || loading, busy: saving }}>
                 <View style={styles.editIconContainer}>
-                  <Image 
+                  {saving ? <ActivityIndicator color="#FFFFFF" /> : <Image
                     source={Images.EditIcon}
                     style={styles.editIcon}
                     resizeMode="contain"
-                  />
+                  />}
                 </View>
                 <Text style={styles.editText}>Edit log</Text>
               </TouchableOpacity>
@@ -250,7 +297,12 @@ const CalendarBottomSheet: React.FC<CalendarBottomSheetProps> = ({ visible, onCl
           </View>
         </View>
       </View>
+    <SimpleDatePicker visible={showPeriodPicker} onClose={() => setShowPeriodPicker(false)}
+      value={parseCalendarDate(calendar?.cycle_info.last_period_start || selectedDate) || new Date()}
+      maximumDate={parseCalendarDate(calendar?.cycle_info.as_of_date || calendarKey(new Date())) || new Date()}
+      onDateChange={date => { setShowPeriodPicker(false); void saveDate(date); }} placeholder="Last period start" />
     </Modal>
+    </>
   );
 };
 

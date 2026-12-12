@@ -1,10 +1,10 @@
 /**
  * InsightsScreen - Symptom Patterns Analytics
- * 
+ *
  * Requires the symptom_patterns reward (14-day streak) to be claimed.
  * Shows category breakdown, weekly trends, and AI insights.
  */
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useCallback } from 'react';
 import {
     View,
     Text,
@@ -13,14 +13,15 @@ import {
     ActivityIndicator,
     Dimensions,
     TouchableOpacity,
+    RefreshControl,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import { moderateScale, scale, verticalScale } from 'react-native-size-matters';
 import { insightsService, SymptomPatternsResponse } from '../../services/insightsService';
-import { rewardService, RewardsStatusResponse } from '../../services/rewardService';
+import { parseCalendarDate } from '../../utils/calendarDate';
 // StreakAtRiskBanner removed - streak alerts handled via popup in HomeScreen
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
@@ -38,42 +39,50 @@ const CATEGORY_ICONS: Record<string, string> = {
     mindfulness: '🧘‍♀️',
     unknown: '❓',
 };
+const CATEGORY_NAMES: Record<string, string> = { food: 'Eat', movement: 'Move', mindfulness: 'Pause', unknown: 'Other activities' };
 
 export default function InsightsScreen() {
     const navigation = useNavigation();
     const [data, setData] = useState<SymptomPatternsResponse | null>(null);
     const [isLoading, setIsLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
-    const [rewardsData, setRewardsData] = useState<RewardsStatusResponse | null>(null);
+    const [locked, setLocked] = useState(false);
+    const [reloadKey, setReloadKey] = useState(0);
 
-    const loadData = useCallback(async () => {
+    useFocusEffect(useCallback(() => {
+        const controller = new AbortController();
+        let active = true;
         setIsLoading(true);
         setError(null);
-        try {
-            const [result, rewards] = await Promise.all([
-                insightsService.getSymptomPatterns(),
-                rewardService.getRewardsStatus().catch(() => null),
-            ]);
+        setLocked(false);
+        insightsService.getSymptomPatterns(controller.signal).then(result => {
+            if (!active) return;
             setData(result);
-            setRewardsData(rewards);
-        } catch (err) {
+        }).catch(err => {
+            if (!active) return;
             if (err instanceof Error && err.message === 'REWARD_REQUIRED') {
+                setLocked(true);
                 setError('Unlock this feature by claiming the "Symptom Patterns" reward (14-day streak)');
             } else {
                 setError('Failed to load insights');
             }
-        } finally {
-            setIsLoading(false);
-        }
-    }, []);
+        }).finally(() => { if (active) setIsLoading(false); });
+        return () => { active = false; controller.abort(); };
+    }, [reloadKey]));
 
-    useEffect(() => {
-        loadData();
-    }, [loadData]);
+    const maxWeeklyCount = Math.max(1, ...(data?.weekly_trends || []).map(week => week.total_completed));
+    const header = <View style={styles.header}>
+        <TouchableOpacity accessibilityRole="button" accessibilityLabel="Back from patterns" onPress={() => navigation.goBack()}>
+            <Ionicons name="arrow-back" size={24} color="#333" />
+        </TouchableOpacity>
+        <Text style={styles.headerTitle}>Your Patterns</Text>
+        <View style={{ width: 24 }} />
+    </View>;
 
-    if (isLoading) {
+    if (isLoading && !data) {
         return (
             <SafeAreaView style={styles.container}>
+                {header}
                 <View style={styles.loadingContainer}>
                     <ActivityIndicator size="large" color="#A29AEA" />
                     <Text style={styles.loadingText}>Loading your patterns...</Text>
@@ -85,16 +94,13 @@ export default function InsightsScreen() {
     if (error) {
         return (
             <SafeAreaView style={styles.container}>
-                <View style={styles.header}>
-                    <TouchableOpacity onPress={() => navigation.goBack()}>
-                        <Ionicons name="arrow-back" size={24} color="#333" />
-                    </TouchableOpacity>
-                    <Text style={styles.headerTitle}>Symptom Patterns</Text>
-                    <View style={{ width: 24 }} />
-                </View>
+                {header}
                 <View style={styles.errorContainer}>
-                    <Text style={styles.errorIcon}>🔒</Text>
+                    <Ionicons name={locked ? 'lock-closed-outline' : 'cloud-offline-outline'} size={48} color="#A29AEA" />
                     <Text style={styles.errorText}>{error}</Text>
+                    {!locked && <TouchableOpacity accessibilityRole="button" style={styles.backButton} onPress={() => setReloadKey(value => value + 1)}>
+                        <Text style={styles.backButtonText}>Try Again</Text>
+                    </TouchableOpacity>}
                     <TouchableOpacity style={styles.backButton} onPress={() => navigation.goBack()}>
                         <Text style={styles.backButtonText}>Go Back</Text>
                     </TouchableOpacity>
@@ -105,15 +111,15 @@ export default function InsightsScreen() {
 
     return (
         <SafeAreaView style={styles.container}>
-            <View style={styles.header}>
-                <TouchableOpacity onPress={() => navigation.goBack()}>
-                    <Ionicons name="arrow-back" size={24} color="#333" />
-                </TouchableOpacity>
-                <Text style={styles.headerTitle}>✨ Your Patterns</Text>
-                <View style={{ width: 24 }} />
-            </View>
+            {header}
 
-            <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
+            <ScrollView style={styles.content} showsVerticalScrollIndicator={false}
+                refreshControl={<RefreshControl refreshing={isLoading && !!data} onRefresh={() => setReloadKey(value => value + 1)} tintColor="#A29AEA" colors={['#A29AEA']} />}>
+                <Text style={[styles.statText, { textAlign: 'center', marginBottom: verticalScale(12) }]}>
+                    {data?.period_start && data?.period_end && parseCalendarDate(data.period_start) && parseCalendarDate(data.period_end)
+                        ? `${parseCalendarDate(data.period_start)!.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} – ${parseCalendarDate(data.period_end)!.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} · recorded plan activity`
+                        : 'Recent recorded plan activity'}
+                </Text>
                 {/* Insights */}
                 {data?.insights && data.insights.length > 0 && (
                     <View style={styles.section}>
@@ -128,7 +134,8 @@ export default function InsightsScreen() {
 
                 {/* Category Breakdown */}
                 <View style={styles.section}>
-                    <Text style={styles.sectionTitle}>📊 Category Breakdown</Text>
+                    <Text style={styles.sectionTitle}>📊 Eat, Move & Pause</Text>
+                    {data?.category_breakdown.length === 0 && <Text style={styles.statText}>No recorded actions in this period.</Text>}
                     {data?.category_breakdown.map((cat) => (
                         <View key={cat.category} style={styles.categoryCard}>
                             <View style={styles.categoryHeader}>
@@ -136,7 +143,7 @@ export default function InsightsScreen() {
                                     {CATEGORY_ICONS[cat.category] || CATEGORY_ICONS.unknown}
                                 </Text>
                                 <Text style={styles.categoryName}>
-                                    {cat.category.charAt(0).toUpperCase() + cat.category.slice(1)}
+                                    {CATEGORY_NAMES[cat.category] || cat.category}
                                 </Text>
                                 <Text style={styles.completionRate}>{cat.completion_rate}%</Text>
                             </View>
@@ -164,6 +171,7 @@ export default function InsightsScreen() {
                 {/* Weekly Trends */}
                 <View style={styles.section}>
                     <Text style={styles.sectionTitle}>📈 Weekly Trends</Text>
+                    {data?.weekly_trends.length === 0 && <Text style={styles.statText}>No weekly activity recorded yet.</Text>}
                     <View style={styles.trendsContainer}>
                         {data?.weekly_trends.map((week, index) => (
                             <View key={index} style={styles.weekColumn}>
@@ -171,17 +179,18 @@ export default function InsightsScreen() {
                                     <View
                                         style={[
                                             styles.weekBar,
-                                            { height: Math.max(10, week.total_completed * 15), backgroundColor: '#A29AEA' },
+                                            { height: week.total_completed / maxWeeklyCount * verticalScale(80), backgroundColor: '#A29AEA' },
                                         ]}
                                     />
                                 </View>
                                 <Text style={styles.weekLabel}>
-                                    W{index + 1}
+                                    {parseCalendarDate(week.week_start)?.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
                                 </Text>
-                                <Text style={styles.weekValue}>{week.total_completed}</Text>
+                                <Text style={styles.weekValue}>{week.total_assigned === 0 ? '—' : week.total_completed}</Text>
                             </View>
                         ))}
                     </View>
+                    <Text style={styles.statText}>Four 7-day windows. A dash means no plan was recorded.</Text>
                 </View>
 
                 {/* Top Categories */}
@@ -192,7 +201,7 @@ export default function InsightsScreen() {
                             {data.top_liked_categories.map((cat, index) => (
                                 <View key={cat} style={styles.favoriteChip}>
                                     <Text style={styles.favoriteText}>
-                                        {CATEGORY_ICONS[cat] || '⭐'} {cat}
+                                        {CATEGORY_ICONS[cat] || '⭐'} {CATEGORY_NAMES[cat] || cat}
                                     </Text>
                                 </View>
                             ))}
@@ -355,7 +364,6 @@ const styles = StyleSheet.create({
     weekBar: {
         width: scale(24),
         borderRadius: moderateScale(4),
-        minHeight: verticalScale(10),
     },
     weekLabel: {
         fontSize: moderateScale(12),

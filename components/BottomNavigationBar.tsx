@@ -180,6 +180,9 @@ const BottomNavigationBar: React.FC<BottomNavigationBarProps> = (props) => {
                     isActive && tab.key === 'auvra' && styles.activeTabAuvra
                   ]}
                   onPress={() => handleTabPress(tab.key)}
+                  accessibilityRole="tab"
+                  accessibilityLabel={tab.label}
+                  accessibilityState={{ selected: isActive }}
                 >
                   <View>
                     {tab.icon ? (
@@ -194,7 +197,7 @@ const BottomNavigationBar: React.FC<BottomNavigationBarProps> = (props) => {
                     )}
                     {/* Red alert badge removed as requested */}
                   </View>
-                  <Text style={[
+                  <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[
                     styles.tabLabel,
                     isActive && styles.activeTabLabel
                   ]}>

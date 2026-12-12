@@ -1,3 +1,4 @@
+import type { DailyReviewRequest } from '../services/homeService';
 /**
  * DailyReviewModal - Optimized Version
  * 

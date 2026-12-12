@@ -47,7 +47,7 @@ const FixedBottomContainer = ({
   const insets = useSafeAreaInsets();
   
   return (
-    <View style={[styles.container, containerStyle]}>
+    <View style={[styles.container, containerStyle]} pointerEvents="box-none">
       {/* Background gradient - exact match from Figma design */}
       {/* Background Gradients */}
       <LinearGradient
@@ -63,6 +63,7 @@ const FixedBottomContainer = ({
         start={{ x: 0, y: 1 }}
         end={{ x: 1, y: 0 }}
         style={styles.gradientBase}
+        pointerEvents="none"
       />
       <LinearGradient
         colors={[
@@ -73,6 +74,7 @@ const FixedBottomContainer = ({
         ]}
         locations={[0, 0.2, 0.4, 1]}
         style={styles.gradientFade}
+        pointerEvents="none"
       />
       {/* <LinearGradient
         colors={['#A29AEA', '#C17EC9', '#D482B9', '#E98BAC', '#FDC6D1']}
@@ -102,7 +104,9 @@ const FixedBottomContainer = ({
       <View
         style={[
           {
-            position: 'absolute',
+            // Measure all controls so Android can dispatch touches to buttons
+            // above a two-control footer's bottom row.
+            position: 'relative',
             bottom: 0,
             left: 0,
             right: 0,
@@ -145,7 +149,7 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     width: responsiveWidth(100),
-    height: responsiveHeight(10),
+    minHeight: responsiveHeight(10),
     zIndex: 10,
     // Web-specific fixes
     ...(Platform.OS === 'web' && {
@@ -154,7 +158,7 @@ const styles = StyleSheet.create({
       left: 0,
       right: 0,
       width: '100%',
-      height: responsiveHeight(10),
+      minHeight: responsiveHeight(10),
       zIndex: 10,
     }),
   },

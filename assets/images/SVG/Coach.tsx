@@ -1,6 +1,7 @@
+import type { SvgProps } from 'react-native-svg';
 import * as React from "react";
 import Svg, { Rect, Path, Ellipse } from "react-native-svg";
-const Coach = (props) => (
+const Coach = (props: SvgProps) => (
   <Svg
     width={177}
     height={150}

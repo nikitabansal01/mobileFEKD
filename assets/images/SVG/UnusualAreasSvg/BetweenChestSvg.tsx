@@ -1,6 +1,7 @@
+import type { SvgProps } from 'react-native-svg';
 import * as React from "react";
 import Svg, { Rect, Path, Defs, Pattern, Use, Image } from "react-native-svg";
-const BetweenChestSvg = (props) => (
+const BetweenChestSvg = (props: SvgProps) => (
   <Svg
     width={66}
     height={71}

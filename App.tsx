@@ -6,11 +6,13 @@ import { NavigationContainer } from '@react-navigation/native';
 import { createStackNavigator } from '@react-navigation/stack';
 import { registerRootComponent } from 'expo';
 import { useFonts } from "expo-font";
+import { Ionicons } from '@expo/vector-icons';
 import React, { createContext, useEffect, useState } from 'react';
 import { ActivityIndicator, Platform, StatusBar, Text, TextInput, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import "react-native-reanimated";
 import { auth } from './config/firebase';
+import { syncRoutineReminder } from './services/routineReminderService';
 
 // Web-only: Import global CSS to fix scrollbar and body overflow
 if (Platform.OS === 'web') {
@@ -47,6 +49,7 @@ const Stack = createStackNavigator();
 
 export default function App() {
   const [loaded] = useFonts({
+    ...Ionicons.font,
     Rubik400: require("./assets/fonts/Rubik-Regular.ttf"),
     Rubik500: require("./assets/fonts/Rubik-Medium.ttf"),
     RubikItalic400: require("./assets/fonts/Rubik-Italic.ttf"),
@@ -74,6 +77,7 @@ export default function App() {
     const unsubscribe = auth.onAuthStateChanged((user: any) => {
       setIsLoggedIn(!!user);
       setAuthChecked(true);
+      void syncRoutineReminder().catch(() => { /* The profile settings screen offers a retry. */ });
     });
 
     return () => unsubscribe();

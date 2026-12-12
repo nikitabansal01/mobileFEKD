@@ -15,7 +15,7 @@ import {
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { moderateScale, scale, verticalScale } from 'react-native-size-matters';
-import { FONT_FAMILIES } from '../constants/fonts';
+import { FONT_INTER } from '../constants/fonts';
 import type { TraitChip as TraitChipType } from '../services/personalizationService';
 
 const { width: screenWidth } = Dimensions.get('window');
@@ -187,14 +187,14 @@ const styles = StyleSheet.create({
         fontSize: moderateScale(16),
     },
     headerTitle: {
-        fontFamily: FONT_FAMILIES.semiBold,
+        fontFamily: FONT_INTER.semiBold,
         fontSize: moderateScale(14),
         color: '#6F6F6F',
         letterSpacing: 1.5,
         marginHorizontal: scale(8),
     },
     subtitle: {
-        fontFamily: FONT_FAMILIES.medium,
+        fontFamily: FONT_INTER.medium,
         fontSize: moderateScale(16),
         color: '#333',
         textAlign: 'center',
@@ -232,13 +232,13 @@ const styles = StyleSheet.create({
         marginRight: scale(6),
     },
     chipLabel: {
-        fontFamily: FONT_FAMILIES.medium,
+        fontFamily: FONT_INTER.medium,
         fontSize: moderateScale(13),
         color: '#333',
         maxWidth: scale(100),
     },
     chipBadge: {
-        fontFamily: FONT_FAMILIES.medium,
+        fontFamily: FONT_INTER.medium,
         fontSize: moderateScale(10),
         color: '#A29AEA',
         marginLeft: scale(4),
@@ -247,7 +247,7 @@ const styles = StyleSheet.create({
         paddingVertical: verticalScale(20),
     },
     emptyText: {
-        fontFamily: FONT_FAMILIES.regular,
+        fontFamily: FONT_INTER.regular,
         fontSize: moderateScale(14),
         color: '#6F6F6F',
         textAlign: 'center',
@@ -259,7 +259,7 @@ const styles = StyleSheet.create({
         marginBottom: verticalScale(20),
     },
     meterLabel: {
-        fontFamily: FONT_FAMILIES.medium,
+        fontFamily: FONT_INTER.medium,
         fontSize: moderateScale(12),
         color: '#6F6F6F',
         marginRight: scale(12),
@@ -276,7 +276,7 @@ const styles = StyleSheet.create({
         borderRadius: moderateScale(4),
     },
     meterValue: {
-        fontFamily: FONT_FAMILIES.semiBold,
+        fontFamily: FONT_INTER.semiBold,
         fontSize: moderateScale(12),
         color: '#A29AEA',
         marginLeft: scale(12),
@@ -299,12 +299,12 @@ const styles = StyleSheet.create({
         marginRight: scale(8),
     },
     ctaText: {
-        fontFamily: FONT_FAMILIES.semiBold,
+        fontFamily: FONT_INTER.semiBold,
         fontSize: moderateScale(15),
         color: '#FFFFFF',
     },
     ctaArrow: {
-        fontFamily: FONT_FAMILIES.semiBold,
+        fontFamily: FONT_INTER.semiBold,
         fontSize: moderateScale(18),
         color: '#FFFFFF',
         marginLeft: scale(8),
